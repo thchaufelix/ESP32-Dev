@@ -1,5 +1,7 @@
 #include "ui_ha_controls.h"
 
+#include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -44,7 +46,11 @@ static ctrl_btn_t s_btns[CTRL_COUNT];
 static dev_state_t s_shapes = DEV_UNKNOWN;
 static dev_state_t s_iml = DEV_UNKNOWN;
 static dev_state_t s_dehum = DEV_UNKNOWN;
+static bool s_bath_hum_valid;
+static float s_bath_hum;
+static char s_dehum_text[20];
 static bool s_state_hooked;
+static bool s_hum_hooked;
 
 static const char *onoff_text(dev_state_t st)
 {
@@ -125,8 +131,22 @@ static void refresh_btn_state(ctrl_id_t id)
         text = onoff_text(s_iml);
         color = onoff_color(s_iml);
     } else if (id == CTRL_DEHUM) {
-        text = onoff_text(s_dehum);
         color = onoff_color(s_dehum);
+        if (s_dehum == DEV_ON) {
+            if (s_bath_hum_valid) {
+                float r = roundf(s_bath_hum);
+                if (fabsf(s_bath_hum - r) < 0.05f) {
+                    snprintf(s_dehum_text, sizeof(s_dehum_text), "ON %.0f%%", (double)r);
+                } else {
+                    snprintf(s_dehum_text, sizeof(s_dehum_text), "ON %.1f%%", (double)s_bath_hum);
+                }
+            } else {
+                snprintf(s_dehum_text, sizeof(s_dehum_text), "ON --%%");
+            }
+            text = s_dehum_text;
+        } else {
+            text = onoff_text(s_dehum);
+        }
     } else {
         dev_state_t dummy;
         group_display(&dummy, &text, &color);
@@ -249,6 +269,17 @@ static void on_mqtt_state(ha_mqtt_dev_t dev, bool on, void *user)
     }
 }
 
+static void on_mqtt_humidity(float rh, void *user)
+{
+    (void)user;
+    if (esp_lv_adapter_lock(500) == ESP_OK) {
+        s_bath_hum = rh;
+        s_bath_hum_valid = true;
+        refresh_btn_state(CTRL_DEHUM);
+        esp_lv_adapter_unlock();
+    }
+}
+
 static const char *cmd_topic_for(ctrl_id_t id)
 {
     switch (id) {
@@ -318,21 +349,6 @@ static void style_ctrl_btn(lv_obj_t *btn)
     lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
 }
 
-static lv_obj_t *make_row(lv_obj_t *parent)
-{
-    lv_obj_t *row = lv_obj_create(parent);
-    lv_obj_set_width(row, LV_PCT(100));
-    lv_obj_set_height(row, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(row, 0, 0);
-    lv_obj_set_style_pad_all(row, 0, 0);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(row, 8, 0);
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-    return row;
-}
-
 static void make_ctrl_btn(lv_obj_t *row, ctrl_id_t id, const char *name, bool name_tc)
 {
     ctrl_btn_t *b = &s_btns[id];
@@ -350,7 +366,11 @@ static void make_ctrl_btn(lv_obj_t *row, ctrl_id_t id, const char *name, bool na
     lv_label_set_long_mode(name_lbl, LV_LABEL_LONG_CLIP);
 
     b->state_lbl = lv_label_create(b->btn);
+    lv_obj_set_width(b->state_lbl, LV_PCT(100));
+    lv_obj_set_style_min_width(b->state_lbl, 0, 0);
+    lv_obj_set_style_text_align(b->state_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(b->state_lbl, font_tc_16(), 0);
+    lv_label_set_long_mode(b->state_lbl, LV_LABEL_LONG_CLIP);
     refresh_btn_state(id);
 }
 
@@ -360,28 +380,32 @@ void ui_ha_controls_create(lv_obj_t *parent)
     s_shapes = DEV_UNKNOWN;
     s_iml = DEV_UNKNOWN;
     s_dehum = DEV_UNKNOWN;
+    s_bath_hum_valid = false;
+    s_bath_hum = 0.0f;
+    s_dehum_text[0] = '\0';
 
     lv_obj_set_style_bg_opa(parent, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(parent, 0, 0);
-    lv_obj_set_style_pad_hor(parent, 12, 0);
+    lv_obj_set_style_pad_hor(parent, 10, 0);
     lv_obj_set_style_pad_ver(parent, 4, 0);
-    lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(parent, 8, 0);
+    lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(parent, 6, 0);
     lv_obj_clear_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *row1 = make_row(parent);
-    make_ctrl_btn(row1, CTRL_SHAPES, "Shapes", false);
-    make_ctrl_btn(row1, CTRL_IML, "IML", false);
-
-    lv_obj_t *row2 = make_row(parent);
-    make_ctrl_btn(row2, CTRL_GROUP, "兩燈", true);
-    make_ctrl_btn(row2, CTRL_DEHUM, "抽濕", true);
+    make_ctrl_btn(parent, CTRL_SHAPES, "Shapes", false);
+    make_ctrl_btn(parent, CTRL_IML, "IML", false);
+    make_ctrl_btn(parent, CTRL_GROUP, "兩燈", true);
+    make_ctrl_btn(parent, CTRL_DEHUM, "抽濕", true);
 
     if (!s_state_hooked) {
         ha_mqtt_set_state_cb(on_mqtt_state, NULL);
         s_state_hooked = true;
     }
+    if (!s_hum_hooked) {
+        ha_mqtt_set_humidity_cb(on_mqtt_humidity, NULL);
+        s_hum_hooked = true;
+    }
 
-    ESP_LOGI(TAG, "HA control keys ready (shapes/IML/group/dehum)");
+    ESP_LOGI(TAG, "HA control keys ready (one row: shapes/IML/group/dehum)");
 }

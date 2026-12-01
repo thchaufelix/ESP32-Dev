@@ -26,6 +26,8 @@ extern "C" {
 #define HA_MQTT_TOPIC_STATE_LIGHT_SHAPES "home/ha/light/shapes_dd26/state"
 #define HA_MQTT_TOPIC_STATE_LIGHT_IML    "home/ha/light/nanoleaf_iml_19a/state"
 #define HA_MQTT_TOPIC_STATE_DEHUM        "home/ha/dehumidifier/state"
+/** Bathroom dehumidifier RH % (retained). Not the weather JSON humidity. */
+#define HA_MQTT_TOPIC_HUMIDITY           "home/ha/humidity"
 
 typedef void (*ha_mqtt_weather_cb_t)(const weather_data_t *data, void *user);
 
@@ -37,6 +39,8 @@ typedef enum {
 
 /** HA retained ON/OFF on a state topic. Invoked on the MQTT task. */
 typedef void (*ha_mqtt_state_cb_t)(ha_mqtt_dev_t dev, bool on, void *user);
+/** Bathroom RH from home/ha/humidity. Invoked on the MQTT task. */
+typedef void (*ha_mqtt_humidity_cb_t)(float rh_pct, void *user);
 
 /**
  * Start MQTT using broker host/port from app_settings (NVS).
@@ -54,6 +58,7 @@ void ha_mqtt_stop(void);
 bool ha_mqtt_is_connected(void);
 void ha_mqtt_set_weather_cb(ha_mqtt_weather_cb_t cb, void *user);
 void ha_mqtt_set_state_cb(ha_mqtt_state_cb_t cb, void *user);
+void ha_mqtt_set_humidity_cb(ha_mqtt_humidity_cb_t cb, void *user);
 esp_err_t ha_mqtt_request_refresh(void);
 /** Publish UTF-8 "TOGGLE" (QoS 1, not retained) on an HA command topic. */
 esp_err_t ha_mqtt_publish_toggle(const char *topic);

@@ -1,6 +1,7 @@
 #include "ha_mqtt.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <stdbool.h>
@@ -27,6 +28,8 @@ static ha_mqtt_weather_cb_t s_cb;
 static void *s_cb_user;
 static ha_mqtt_state_cb_t s_state_cb;
 static void *s_state_user;
+static ha_mqtt_humidity_cb_t s_hum_cb;
+static void *s_hum_user;
 
 /* Reused across messages (MQTT task is single-threaded for DATA events). */
 static char *s_payload_buf;
@@ -138,7 +141,8 @@ static void subscribe_topics(void)
     esp_mqtt_client_subscribe(s_client, HA_MQTT_TOPIC_STATE_LIGHT_SHAPES, 1);
     esp_mqtt_client_subscribe(s_client, HA_MQTT_TOPIC_STATE_LIGHT_IML, 1);
     esp_mqtt_client_subscribe(s_client, HA_MQTT_TOPIC_STATE_DEHUM, 1);
-    ESP_LOGI(TAG, "subscribed weather + 3 HA state topics");
+    esp_mqtt_client_subscribe(s_client, HA_MQTT_TOPIC_HUMIDITY, 1);
+    ESP_LOGI(TAG, "subscribed weather + 3 HA state topics + humidity");
 }
 
 static bool parse_onoff(const char *data, int len, bool *on)
@@ -181,6 +185,51 @@ static void handle_onoff_payload(ha_mqtt_dev_t dev, const char *data, int len)
     }
 }
 
+static bool parse_humidity(const char *data, int len, float *out)
+{
+    char buf[32];
+    if (data == NULL || out == NULL || len <= 0 || len >= (int)sizeof(buf)) {
+        return false;
+    }
+    memcpy(buf, data, (size_t)len);
+    buf[len] = '\0';
+    char *p = buf;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
+        p++;
+    }
+    if (*p == '\0') {
+        return false;
+    }
+    char *end = NULL;
+    float v = strtof(p, &end);
+    if (end == p) {
+        return false;
+    }
+    while (*end == ' ' || *end == '\t' || *end == '%') {
+        end++;
+    }
+    if (*end != '\0' && *end != '\n' && *end != '\r') {
+        return false;
+    }
+    if (v != v) { /* NaN */
+        return false;
+    }
+    *out = v;
+    return true;
+}
+
+static void handle_humidity_payload(const char *data, int len)
+{
+    float rh = 0.0f;
+    if (!parse_humidity(data, len, &rh)) {
+        ESP_LOGW(TAG, "ignore non-numeric humidity (len=%d)", len);
+        return;
+    }
+    if (s_hum_cb) {
+        s_hum_cb(rh, s_hum_user);
+    }
+}
+
 static void mqtt_event(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data)
 {
     (void)handler_args;
@@ -219,6 +268,8 @@ static void mqtt_event(void *handler_args, esp_event_base_t base, int32_t event_
             handle_onoff_payload(HA_MQTT_DEV_IML, ev->data, ev->data_len);
         } else if (topic_eq(ev, HA_MQTT_TOPIC_STATE_DEHUM)) {
             handle_onoff_payload(HA_MQTT_DEV_DEHUM, ev->data, ev->data_len);
+        } else if (topic_eq(ev, HA_MQTT_TOPIC_HUMIDITY)) {
+            handle_humidity_payload(ev->data, ev->data_len);
         }
         break;
     case MQTT_EVENT_ERROR:
@@ -325,6 +376,12 @@ void ha_mqtt_set_state_cb(ha_mqtt_state_cb_t cb, void *user)
 {
     s_state_cb = cb;
     s_state_user = user;
+}
+
+void ha_mqtt_set_humidity_cb(ha_mqtt_humidity_cb_t cb, void *user)
+{
+    s_hum_cb = cb;
+    s_hum_user = user;
 }
 
 esp_err_t ha_mqtt_request_refresh(void)

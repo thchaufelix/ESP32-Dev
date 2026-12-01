@@ -22,7 +22,6 @@ static const char *TAG = "ui_weather";
 static lv_obj_t *s_root;
 static lv_obj_t *s_place;
 static lv_obj_t *s_temp;
-static lv_obj_t *s_temp_icon;
 static lv_obj_t *s_icon;
 static lv_obj_t *s_condition;
 static lv_obj_t *s_humidity;
@@ -224,18 +223,6 @@ static bool hhmm_is_night(const char *hhmm)
 }
 
 
-static void sync_hourly_width_to_hw_row(void)
-{
-    if (s_hw_row == NULL || s_hourly_box == NULL) {
-        return;
-    }
-    lv_obj_update_layout(s_hw_row);
-    int32_t w = lv_obj_get_width(s_hw_row);
-    if (w > 0) {
-        lv_obj_set_width(s_hourly_box, w);
-    }
-}
-
 static void apply_hourly(const weather_data_t *w)
 {
     for (int i = 0; i < HOURLY_SLOTS; i++) {
@@ -294,8 +281,8 @@ static void apply_weather(const weather_data_t *w)
     if (s_temp) {
         if (w->temp_valid) {
             char buf[24];
-            /* One decimal like HA card (24.5) */
-            snprintf(buf, sizeof(buf), "%.1f", (double)w->temp_c);
+            /* Compact one-line: 21.2°C */
+            snprintf(buf, sizeof(buf), "%.1f°C", (double)w->temp_c);
             label_set_text_if_changed(s_temp, buf);
         } else {
             label_set_text_if_changed(s_temp, "--");
@@ -333,7 +320,6 @@ static void apply_weather(const weather_data_t *w)
     }
 
     apply_hourly(w);
-    sync_hourly_width_to_hw_row();
     set_updated_at_now(w);
     set_status_lbl("HA weather (MQTT)");
 }
@@ -499,6 +485,25 @@ static void chars_spacer_size_cb(lv_event_t *e)
     chars_fit_to_spacer(lv_event_get_target(e));
 }
 
+static lv_obj_t *make_wx_seg(lv_obj_t *parent, bool grow)
+{
+    lv_obj_t *seg = lv_obj_create(parent);
+    lv_obj_set_height(seg, LV_SIZE_CONTENT);
+    lv_obj_set_width(seg, LV_SIZE_CONTENT);
+    if (grow) {
+        lv_obj_set_flex_grow(seg, 1);
+        lv_obj_set_style_min_width(seg, 0, 0);
+    }
+    lv_obj_set_style_bg_opa(seg, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(seg, 0, 0);
+    lv_obj_set_style_pad_all(seg, 0, 0);
+    lv_obj_set_flex_flow(seg, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(seg, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(seg, 2, 0);
+    lv_obj_clear_flag(seg, LV_OBJ_FLAG_SCROLLABLE);
+    return seg;
+}
+
 void ui_weather_create(lv_obj_t *parent)
 {
     s_root = parent;
@@ -517,170 +522,72 @@ void ui_weather_create(lv_obj_t *parent)
     s_hw_row = NULL;
     s_hourly_box = NULL;
 
+    /* Single horizontal row: 家 | current | 2h forecast | other. */
     lv_obj_set_style_bg_color(parent, lv_color_hex(0x0e0e18), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(parent, 0, 0);
-    lv_obj_set_style_pad_all(parent, 18, 0);
-    lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(parent, 8, 0);
+    lv_obj_set_style_pad_hor(parent, 10, 0);
+    lv_obj_set_style_pad_ver(parent, 6, 0);
+    lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(parent, 8, 0);
     lv_obj_clear_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* Header like LRT: place left, status/Updated right (same layer — no bottom footer). */
-    lv_obj_t *hdr = lv_obj_create(parent);
-    lv_obj_set_width(hdr, LV_PCT(100));
-    lv_obj_set_height(hdr, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(hdr, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(hdr, 0, 0);
-    lv_obj_set_style_pad_all(hdr, 0, 0);
-    lv_obj_set_style_pad_hor(hdr, 4, 0);
-    lv_obj_set_flex_flow(hdr, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(hdr, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
-
-    s_place = lv_label_create(hdr);
-    lv_label_set_text(s_place, "Home");
+    lv_obj_t *seg_place = make_wx_seg(parent, false);
+    s_place = lv_label_create(seg_place);
+    lv_label_set_text(s_place, "家");
     lv_obj_set_style_text_font(s_place, font_tc_16(), 0);
     lv_obj_set_style_text_color(s_place, lv_color_hex(0x93c5fd), 0);
+    lv_obj_set_style_pad_hor(s_place, 6, 0);
+    lv_obj_set_style_pad_ver(s_place, 8, 0);
     lv_obj_add_flag(s_place, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_place, place_tap_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *hdr_right = lv_obj_create(hdr);
-    lv_obj_set_width(hdr_right, LV_SIZE_CONTENT);
-    lv_obj_set_height(hdr_right, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(hdr_right, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(hdr_right, 0, 0);
-    lv_obj_set_style_pad_all(hdr_right, 0, 0);
-    lv_obj_set_flex_flow(hdr_right, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(hdr_right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(hdr_right, 2, 0);
-    lv_obj_clear_flag(hdr_right, LV_OBJ_FLAG_SCROLLABLE);
-
-    s_status = lv_label_create(hdr_right);
-    lv_label_set_text(s_status, "Starting...");
-    lv_obj_set_style_text_font(s_status, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(s_status, lv_color_hex(0x6b7280), 0);
-    lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_RIGHT, 0);
-
-    s_updated = lv_label_create(hdr_right);
-    lv_label_set_text(s_updated, "Updated at --:--");
-    lv_obj_set_style_text_font(s_updated, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(s_updated, lv_color_hex(0x9aa4b8), 0);
-    lv_obj_set_style_text_align(s_updated, LV_TEXT_ALIGN_RIGHT, 0);
-
-    /* Meta: left temp+condition | right humidity+wind, then 2h forecast */
-    lv_obj_t *meta_row = lv_obj_create(parent);
-    lv_obj_set_width(meta_row, LV_PCT(100));
-    lv_obj_set_height(meta_row, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(meta_row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(meta_row, 0, 0);
-    lv_obj_set_style_pad_all(meta_row, 0, 0);
-    lv_obj_set_flex_flow(meta_row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(meta_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                          LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(meta_row, 8, 0);
-    lv_obj_clear_flag(meta_row, LV_OBJ_FLAG_SCROLLABLE);
-
-    lv_obj_t *left_box = lv_obj_create(meta_row);
-    lv_obj_set_height(left_box, LV_SIZE_CONTENT);
-    lv_obj_set_style_min_width(left_box, 0, 0);
-    lv_obj_set_flex_grow(left_box, 1);
-    lv_obj_set_style_bg_opa(left_box, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(left_box, 0, 0);
-    lv_obj_set_style_pad_all(left_box, 0, 0);
-    lv_obj_set_flex_flow(left_box, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(left_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(left_box, 6, 0);
-    lv_obj_clear_flag(left_box, LV_OBJ_FLAG_SCROLLABLE);
-
-    lv_obj_t *temp_box = lv_obj_create(left_box);
-    lv_obj_set_width(temp_box, LV_PCT(100));
-    lv_obj_set_height(temp_box, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(temp_box, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(temp_box, 0, 0);
-    lv_obj_set_style_pad_all(temp_box, 0, 0);
-    lv_obj_set_flex_flow(temp_box, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(temp_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(temp_box, 6, 0);
-    lv_obj_clear_flag(temp_box, LV_OBJ_FLAG_SCROLLABLE);
-
-    s_temp = lv_label_create(temp_box);
-    label_set_text_if_changed(s_temp, "--");
-    lv_obj_set_style_text_font(s_temp, &lv_font_montserrat_48, 0);
+    lv_obj_t *seg_now = make_wx_seg(parent, true);
+    s_temp = lv_label_create(seg_now);
+    label_set_text_if_changed(s_temp, "--°C");
+    lv_obj_set_style_text_font(s_temp, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(s_temp, lv_color_hex(0xf0f4ff), 0);
 
-    s_temp_icon = lv_image_create(temp_box);
-    lv_image_set_src(s_temp_icon, &icon_temp_c);
-    lv_obj_set_size(s_temp_icon, 40, 40);
-    lv_obj_set_style_image_recolor(s_temp_icon, lv_color_hex(0xf0f4ff), 0);
-    lv_obj_set_style_image_recolor_opa(s_temp_icon, LV_OPA_COVER, 0);
-
-    lv_obj_t *cond_row = lv_obj_create(left_box);
+    lv_obj_t *cond_row = lv_obj_create(seg_now);
     lv_obj_set_width(cond_row, LV_PCT(100));
     lv_obj_set_height(cond_row, LV_SIZE_CONTENT);
+    lv_obj_set_style_min_width(cond_row, 0, 0);
     lv_obj_set_style_bg_opa(cond_row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(cond_row, 0, 0);
     lv_obj_set_style_pad_all(cond_row, 0, 0);
     lv_obj_set_flex_flow(cond_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(cond_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(cond_row, 8, 0);
+    lv_obj_set_style_pad_column(cond_row, 4, 0);
     lv_obj_clear_flag(cond_row, LV_OBJ_FLAG_SCROLLABLE);
 
     s_icon = lv_image_create(cond_row);
     lv_image_set_src(s_icon, &wx_icon_generic);
     lv_obj_set_style_image_recolor(s_icon, lv_color_hex(0xe5e7eb), 0);
     lv_obj_set_style_image_recolor_opa(s_icon, LV_OPA_COVER, 0);
-    lv_obj_set_size(s_icon, 32, 32);
+    lv_obj_set_size(s_icon, 24, 24);
 
     s_condition = lv_label_create(cond_row);
     lv_label_set_text(s_condition, "撳地點更新");
-    lv_obj_set_style_text_font(s_condition, font_tc_20(), 0);
+    lv_obj_set_style_text_font(s_condition, font_tc_16(), 0);
     lv_obj_set_style_text_color(s_condition, lv_color_hex(0xe5e7eb), 0);
     lv_obj_set_flex_grow(s_condition, 1);
     lv_obj_set_style_min_width(s_condition, 0, 0);
     lv_label_set_long_mode(s_condition, LV_LABEL_LONG_CLIP);
 
-    /* Right column: humidity+wind same row; 2h forecast under (replaces old pressure/wind stack). */
-    lv_obj_t *detail_box = lv_obj_create(meta_row);
-    lv_obj_set_width(detail_box, LV_SIZE_CONTENT);
-    lv_obj_set_height(detail_box, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(detail_box, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(detail_box, 0, 0);
-    lv_obj_set_style_pad_all(detail_box, 0, 0);
-    lv_obj_set_flex_flow(detail_box, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(detail_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(detail_box, 6, 0);
-    lv_obj_clear_flag(detail_box, LV_OBJ_FLAG_SCROLLABLE);
-
-    s_hw_row = lv_obj_create(detail_box);
-    lv_obj_t *hw_row = s_hw_row;
-    lv_obj_set_width(hw_row, LV_SIZE_CONTENT);
-    lv_obj_set_height(hw_row, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(hw_row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(hw_row, 0, 0);
-    lv_obj_set_style_pad_all(hw_row, 0, 0);
-    lv_obj_set_flex_flow(hw_row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(hw_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(hw_row, 10, 0);
-    lv_obj_clear_flag(hw_row, LV_OBJ_FLAG_SCROLLABLE);
-
-    make_icon_text_row(hw_row, &icon_rain_drop, 0x38bdf8, &s_humidity, "--");
-    make_icon_text_row(hw_row, &wx_icon_windy, 0x67e8f9, &s_wind, "-- km/h");
-
-    /* Compact 2-hour forecast under humidity/wind (was pressure+wind slot). */
-    s_hourly_box = lv_obj_create(detail_box);
+    s_hourly_box = lv_obj_create(parent);
     lv_obj_t *hourly = s_hourly_box;
     lv_obj_set_width(hourly, LV_SIZE_CONTENT);
     lv_obj_set_height(hourly, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_color(hourly, lv_color_hex(0x0e0e18), 0); /* match weather panel bg */
+    lv_obj_set_style_bg_color(hourly, lv_color_hex(0x0e0e18), 0);
     lv_obj_set_style_bg_opa(hourly, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(hourly, 10, 0);
+    lv_obj_set_style_radius(hourly, 8, 0);
     lv_obj_set_style_border_width(hourly, 0, 0);
-    lv_obj_set_style_pad_all(hourly, 8, 0);
+    lv_obj_set_style_pad_all(hourly, 4, 0);
     lv_obj_set_flex_flow(hourly, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(hourly, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(hourly, 12, 0);
+    lv_obj_set_style_pad_column(hourly, 8, 0);
     lv_obj_clear_flag(hourly, LV_OBJ_FLAG_SCROLLABLE);
 
     for (int i = 0; i < HOURLY_SLOTS; i++) {
@@ -692,7 +599,7 @@ void ui_weather_create(lv_obj_t *parent)
         lv_obj_set_style_pad_all(col, 0, 0);
         lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_row(col, 4, 0);
+        lv_obj_set_style_pad_row(col, 2, 0);
         lv_obj_clear_flag(col, LV_OBJ_FLAG_SCROLLABLE);
 
         s_hourly_time[i] = lv_label_create(col);
@@ -702,7 +609,7 @@ void ui_weather_create(lv_obj_t *parent)
 
         s_hourly_icon[i] = lv_image_create(col);
         lv_image_set_src(s_hourly_icon[i], &wx_icon_generic);
-        lv_obj_set_size(s_hourly_icon[i], 28, 28);
+        lv_obj_set_size(s_hourly_icon[i], 22, 22);
         lv_obj_set_style_image_recolor(s_hourly_icon[i], lv_color_hex(0x6b7280), 0);
         lv_obj_set_style_image_recolor_opa(s_hourly_icon[i], LV_OPA_COVER, 0);
 
@@ -712,10 +619,43 @@ void ui_weather_create(lv_obj_t *parent)
         lv_obj_set_style_text_color(s_hourly_temp[i], lv_color_hex(0xe5e7eb), 0);
     }
 
-    /* Match forecast strip width to humidity+wind row above. */
-    sync_hourly_width_to_hw_row();
+    lv_obj_t *seg_other = make_wx_seg(parent, true);
+    lv_obj_set_flex_align(seg_other, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
 
-    ESP_LOGI(TAG, "HA MQTT weather panel ready (hourly=%d)", HOURLY_SLOTS);
+    s_hw_row = lv_obj_create(seg_other);
+    lv_obj_t *hw_row = s_hw_row;
+    lv_obj_set_width(hw_row, LV_SIZE_CONTENT);
+    lv_obj_set_height(hw_row, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(hw_row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(hw_row, 0, 0);
+    lv_obj_set_style_pad_all(hw_row, 0, 0);
+    lv_obj_set_flex_flow(hw_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(hw_row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(hw_row, 8, 0);
+    lv_obj_clear_flag(hw_row, LV_OBJ_FLAG_SCROLLABLE);
+
+    make_icon_text_row(hw_row, &icon_rain_drop, 0x38bdf8, &s_humidity, "--");
+    make_icon_text_row(hw_row, &wx_icon_windy, 0x67e8f9, &s_wind, "-- km/h");
+
+    s_status = lv_label_create(seg_other);
+    lv_label_set_text(s_status, "Starting...");
+    lv_obj_set_width(s_status, LV_PCT(100));
+    lv_obj_set_style_min_width(s_status, 0, 0);
+    lv_obj_set_style_text_font(s_status, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(s_status, lv_color_hex(0x6b7280), 0);
+    lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(s_status, LV_LABEL_LONG_CLIP);
+
+    s_updated = lv_label_create(seg_other);
+    lv_label_set_text(s_updated, "Updated at --:--");
+    lv_obj_set_width(s_updated, LV_PCT(100));
+    lv_obj_set_style_min_width(s_updated, 0, 0);
+    lv_obj_set_style_text_font(s_updated, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(s_updated, lv_color_hex(0x9aa4b8), 0);
+    lv_obj_set_style_text_align(s_updated, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(s_updated, LV_LABEL_LONG_CLIP);
+
+    ESP_LOGI(TAG, "HA MQTT weather panel ready (hourly=%d, single row)", HOURLY_SLOTS);
 }
 
 void ui_weather_create_chars(lv_obj_t *parent)
