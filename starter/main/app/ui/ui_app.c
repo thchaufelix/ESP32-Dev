@@ -269,19 +269,33 @@ esp_err_t ui_app_init(void)
     lv_obj_clear_flag(right, LV_OBJ_FLAG_SCROLL_ELASTIC);
     lv_obj_clear_flag(right, LV_OBJ_FLAG_SCROLL_MOMENTUM);
 
-    lv_obj_t *wx = lv_obj_create(right);
+    /* Weather + keys share 55% of the right column; doodles take 45%. */
+    lv_obj_t *wx_ctrls = lv_obj_create(right);
+    lv_obj_set_width(wx_ctrls, LV_PCT(100));
+    lv_obj_set_height(wx_ctrls, LV_PCT(55));
+    lv_obj_set_style_min_height(wx_ctrls, 0, 0);
+    lv_obj_set_style_radius(wx_ctrls, 0, 0);
+    lv_obj_set_style_border_width(wx_ctrls, 0, 0);
+    lv_obj_set_style_pad_all(wx_ctrls, 0, 0);
+    lv_obj_set_style_bg_opa(wx_ctrls, LV_OPA_TRANSP, 0);
+    lv_obj_set_flex_flow(wx_ctrls, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(wx_ctrls, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_row(wx_ctrls, 4, 0);
+    lv_obj_clear_flag(wx_ctrls, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *wx = lv_obj_create(wx_ctrls);
     lv_obj_set_width(wx, LV_PCT(100));
-    lv_obj_set_height(wx, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(wx, 1);
     lv_obj_set_style_min_height(wx, 0, 0);
     lv_obj_set_style_radius(wx, 0, 0);
     lv_obj_set_style_border_width(wx, 0, 0);
     lv_obj_set_style_pad_all(wx, 0, 0);
     lv_obj_clear_flag(wx, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *ctrls = lv_obj_create(right);
+    lv_obj_t *ctrls = lv_obj_create(wx_ctrls);
     lv_obj_set_width(ctrls, LV_PCT(100));
-    lv_obj_set_height(ctrls, LV_SIZE_CONTENT);
-    lv_obj_set_style_min_height(ctrls, 0, 0);
+    lv_obj_set_flex_grow(ctrls, 1);
+    lv_obj_set_style_min_height(ctrls, 72, 0);
     lv_obj_set_style_radius(ctrls, 0, 0);
     lv_obj_set_style_border_width(ctrls, 0, 0);
     lv_obj_set_style_pad_all(ctrls, 0, 0);
@@ -289,7 +303,7 @@ esp_err_t ui_app_init(void)
 
     lv_obj_t *chars = lv_obj_create(right);
     lv_obj_set_width(chars, LV_PCT(100));
-    lv_obj_set_flex_grow(chars, 1);
+    lv_obj_set_height(chars, LV_PCT(45));
     lv_obj_set_style_min_height(chars, 0, 0);
     lv_obj_set_style_radius(chars, 0, 0);
     lv_obj_set_style_border_width(chars, 0, 0);
@@ -308,6 +322,6 @@ esp_err_t ui_app_init(void)
     lv_timer_create(ui_poll_timer_cb, 1000, NULL);
     ESP_ERROR_CHECK(ui_idle_init());
 
-    ESP_LOGI(TAG, "UI ready (LRT 40 | weather+keys+chars 60, idle dim)");
+    ESP_LOGI(TAG, "UI ready (LRT 40 | right 60: wx+keys 55 / chars 45, idle dim)");
     return ESP_OK;
 }

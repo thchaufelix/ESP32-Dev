@@ -332,7 +332,8 @@ static void btn_clicked_cb(lv_event_t *e)
 
 static void style_ctrl_btn(lv_obj_t *btn)
 {
-    lv_obj_set_height(btn, 64);
+    lv_obj_set_height(btn, LV_PCT(100));
+    lv_obj_set_style_min_height(btn, 64, 0);
     lv_obj_set_flex_grow(btn, 1);
     lv_obj_set_style_min_width(btn, 0, 0);
     lv_obj_set_style_bg_color(btn, lv_color_hex(CTRL_BG_NORMAL), 0);

@@ -266,8 +266,10 @@ static void apply_weather(const weather_data_t *w)
 
     uint32_t fp = weather_fingerprint(w);
     if (s_have_last_fp && fp == s_last_fp) {
-        /* Same retained payload — still refresh local "Updated at" clock. */
+        /* Same retained payload — skip restyle, but still refresh "Updated at"
+         * and clear Refreshing/Loading now that a frame has arrived. */
         set_updated_at_now(w);
+        set_status_lbl("HA weather (MQTT)");
         return;
     }
     s_last_fp = fp;
@@ -621,6 +623,8 @@ void ui_weather_create(lv_obj_t *parent)
 
     lv_obj_t *seg_other = make_wx_seg(parent, true);
     lv_obj_set_flex_align(seg_other, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
+    /* Floor so "Updated at 00:00" is not squeezed mid-glyph. */
+    lv_obj_set_style_min_width(seg_other, 140, 0);
 
     s_hw_row = lv_obj_create(seg_other);
     lv_obj_t *hw_row = s_hw_row;
@@ -644,7 +648,7 @@ void ui_weather_create(lv_obj_t *parent)
     lv_obj_set_style_text_font(s_status, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(s_status, lv_color_hex(0x6b7280), 0);
     lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_label_set_long_mode(s_status, LV_LABEL_LONG_CLIP);
+    lv_label_set_long_mode(s_status, LV_LABEL_LONG_WRAP);
 
     s_updated = lv_label_create(seg_other);
     lv_label_set_text(s_updated, "Updated at --:--");
@@ -653,7 +657,7 @@ void ui_weather_create(lv_obj_t *parent)
     lv_obj_set_style_text_font(s_updated, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(s_updated, lv_color_hex(0x9aa4b8), 0);
     lv_obj_set_style_text_align(s_updated, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_label_set_long_mode(s_updated, LV_LABEL_LONG_CLIP);
+    lv_label_set_long_mode(s_updated, LV_LABEL_LONG_WRAP);
 
     ESP_LOGI(TAG, "HA MQTT weather panel ready (hourly=%d, single row)", HOURLY_SLOTS);
 }
