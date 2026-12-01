@@ -74,3 +74,47 @@ Then UI ready + WiFi OK but clock/weather/LRT frozen.
 - Tear mode → `DOUBLE_FULL` (panel FBs in PSRAM; no 80KB INTERNAL partial buf)
 - Patch adapter: bridge `heap_caps_calloc(..., MALLOC_CAP_INTERNAL)`; partial buf honors `use_psram`
 - `tools/patch_esp_lvgl_adapter.py` re-applied from `main/CMakeLists.txt`
+
+## Current resource budget (2026-12-02, commit `3761443`)
+
+Board is ESP32-S3N16R8: **16 MB flash**, **8 MB oct PSRAM**. Keep Flash+PSRAM **80 MHz**. Re-measure with `idf.py size` in `starter/` after sourcing the EIM profile.
+
+### App flash (tight)
+
+| | |
+|---|---|
+| Factory partition | `0x400000` (4.00 MB) at `0x10000` (`partitions.csv`) |
+| App binary | `0x37b810` (~3.48 MB) |
+| Free in factory | `0x847f0` (~530 KB, **13%**) |
+| Eight char GIFs | ~1.94 MB (`main/assets/chars/*_244x240.gif`) |
+| Bootloader | `0x5820`; slot **31%** free |
+
+One more ~250 KB GIF still fits this partition. Two of that size is tight. Growing assets beyond ~0.5 MB: enlarge `factory` in `partitions.csv` (chip has unused flash, see below). Do not add uncompressed 640×360 source GIFs to the app.
+
+`idf.py size` image: Flash Data **2,401,232** (mostly `.rodata` / GIFs), Flash Code **1,028,112**. Total image **3,651,486** bytes.
+
+### Chip flash (headroom)
+
+16 MB chip. Factory ends at `0x410000`. About **11.9 MB** after that is unused by the partition table (`nvs` + `phy_init` + `factory` only). Extra pose data belongs in a bigger factory (or a new assets partition), not a new board.
+
+### Internal RAM (DIRAM)
+
+| | Used | Remain | Total |
+|---|---:|---:|---:|
+| DIRAM | 242,714 (71%) | **99,046** | 341,760 |
+| `.text` | 198,227 | | |
+| `.data` | 22,851 | | |
+| `.bss` | 20,608 | | |
+| RTC SLOW / FAST | ~60 B | ~8 KB each | 8,192 each |
+
+Most `malloc` goes to PSRAM (`SPIRAM_MALLOC_ALWAYSINTERNAL=0`). The ~99 KB DIRAM remainder is for DMA / Wi‑Fi / stacks that must stay internal. `RESERVE_INTERNAL` is 20,480.
+
+### PSRAM (8 MB, runtime)
+
+Plenty. Typical live users:
+
+- Two GIF RGB565 canvases: `2 × 244 × 240 × 2` ≈ **234 KB**
+- RGB 800×480 framebuffer ≈ **768 KB** (DOUBLE_FULL, in PSRAM)
+- LVGL widgets / MQTT buffers
+
+Animation limit is CPU + 80 MHz Flash/PSRAM + PCLK, not PSRAM size.

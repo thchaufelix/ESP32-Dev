@@ -106,6 +106,7 @@ First build downloads LVGL / `esp_lvgl_adapter` / GT911 into `managed_components
 - Prefer **matched Flash + PSRAM 80 MHz** (see `starter/sdkconfig.defaults`). Avoid **120 MHz + HPM** on this board path — can white-screen.
 - After changing flash/PSRAM clocks or tear mode: `idf.py fullclean` then rebuild.
 - Tear mode is **DOUBLE_FULL** (panel framebuffers in PSRAM). Longer display / DRAM notes: `starter/NOTES_display_flash.md`.
+- **Current sizes** (app flash free, DIRAM, PSRAM, unused chip flash): `starter/NOTES_display_flash.md` → *Current resource budget*. Re-check with `idf.py size`.
 
 ## Home Assistant weather (MQTT)
 
