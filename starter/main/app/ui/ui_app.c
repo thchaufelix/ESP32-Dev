@@ -19,7 +19,7 @@
 #include "ui_settings.h"
 #include "ui_lrt_station_picker.h"
 #include "ui_idle.h"
-#include "ui_standby.h"
+#include "ui_ha_controls.h"
 #include "app_settings.h"
 #include "lrt_stations.h"
 #include "wifi_manager.h"
@@ -117,7 +117,7 @@ static void refresh_status_ui(void)
     }
 
     if (!ui_wifi_settings_is_visible() && !ui_settings_is_visible() &&
-        !ui_lrt_station_picker_is_visible() && !ui_standby_is_visible()) {
+        !ui_lrt_station_picker_is_visible()) {
         int8_t rssi = connected ? wifi_manager_get_rssi() : (int8_t)-127;
         ui_topbar_update(connected, rssi);
     }
@@ -177,15 +177,6 @@ static void on_settings_applied(void *user)
     ui_idle_apply_settings();
 }
 
-static void on_open_standby(void *user)
-{
-    (void)user;
-    ui_wifi_settings_hide();
-    ui_lrt_station_picker_hide();
-    ui_settings_hide();
-    ui_standby_show();
-}
-
 static void on_station_picker_back(void *user)
 {
     (void)user;
@@ -233,7 +224,7 @@ esp_err_t ui_app_init(void)
     ui_topbar_create(scr, on_wifi_icon_tap, on_settings_icon_tap, NULL);
     ui_topbar_set_title("ESP32 Dashboard");
 
-    /* Content row below top bar: left LRT (6) | right weather (4) */
+    /* Content row below top bar: left LRT 30% | right weather+keys+chars 70% */
     lv_obj_t *content = lv_obj_create(scr);
     lv_obj_set_size(content, LV_HOR_RES, LV_VER_RES - TOPBAR_H);
     lv_obj_align(content, LV_ALIGN_TOP_LEFT, 0, TOPBAR_H);
@@ -250,7 +241,7 @@ esp_err_t ui_app_init(void)
     lv_obj_clear_flag(content, LV_OBJ_FLAG_SCROLL_MOMENTUM);
 
     lv_obj_t *left = lv_obj_create(content);
-    lv_obj_set_width(left, LV_PCT(55));
+    lv_obj_set_width(left, LV_PCT(30));
     lv_obj_set_height(left, LV_PCT(100));
     lv_obj_set_style_radius(left, 0, 0);
     lv_obj_set_style_border_width(left, 0, 0);
@@ -264,27 +255,59 @@ esp_err_t ui_app_init(void)
     lv_obj_set_style_border_color(left, lv_color_hex(0x2a2a3a), 0);
 
     lv_obj_t *right = lv_obj_create(content);
-    lv_obj_set_width(right, LV_PCT(45));
+    lv_obj_set_width(right, LV_PCT(70));
     lv_obj_set_height(right, LV_PCT(100));
     lv_obj_set_style_radius(right, 0, 0);
     lv_obj_set_style_border_width(right, 0, 0);
     lv_obj_set_style_pad_all(right, 0, 0);
+    lv_obj_set_style_bg_color(right, lv_color_hex(0x0e0e18), 0);
+    lv_obj_set_style_bg_opa(right, LV_OPA_COVER, 0);
+    lv_obj_set_flex_flow(right, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(right, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_row(right, 0, 0);
     lv_obj_clear_flag(right, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(right, LV_OBJ_FLAG_SCROLL_ELASTIC);
     lv_obj_clear_flag(right, LV_OBJ_FLAG_SCROLL_MOMENTUM);
 
+    lv_obj_t *wx = lv_obj_create(right);
+    lv_obj_set_width(wx, LV_PCT(100));
+    lv_obj_set_height(wx, LV_SIZE_CONTENT);
+    lv_obj_set_style_min_height(wx, 0, 0);
+    lv_obj_set_style_radius(wx, 0, 0);
+    lv_obj_set_style_border_width(wx, 0, 0);
+    lv_obj_set_style_pad_all(wx, 0, 0);
+    lv_obj_clear_flag(wx, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *ctrls = lv_obj_create(right);
+    lv_obj_set_width(ctrls, LV_PCT(100));
+    lv_obj_set_height(ctrls, LV_SIZE_CONTENT);
+    lv_obj_set_style_min_height(ctrls, 0, 0);
+    lv_obj_set_style_radius(ctrls, 0, 0);
+    lv_obj_set_style_border_width(ctrls, 0, 0);
+    lv_obj_set_style_pad_all(ctrls, 0, 0);
+    lv_obj_clear_flag(ctrls, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *chars = lv_obj_create(right);
+    lv_obj_set_width(chars, LV_PCT(100));
+    lv_obj_set_flex_grow(chars, 1);
+    lv_obj_set_style_min_height(chars, 0, 0);
+    lv_obj_set_style_radius(chars, 0, 0);
+    lv_obj_set_style_border_width(chars, 0, 0);
+    lv_obj_set_style_pad_all(chars, 0, 0);
+    lv_obj_clear_flag(chars, LV_OBJ_FLAG_SCROLLABLE);
+
     ui_lrt_schedule_create(left);
-    ui_weather_create(right);
-    ui_weather_set_chars_tap_cb(on_open_standby, NULL);
+    ui_weather_create(wx);
+    ui_ha_controls_create(ctrls);
+    ui_weather_create_chars(chars);
     ui_wifi_settings_prepare(scr, on_wifi_settings_back, NULL);
-    ui_settings_prepare(scr, on_settings_back, on_settings_applied, on_open_standby, NULL);
+    ui_settings_prepare(scr, on_settings_back, on_settings_applied, NULL);
     ui_lrt_station_picker_prepare(scr, on_station_picker_back, on_station_picked, NULL);
-    ui_standby_prepare(scr);
 
     refresh_status_ui();
     lv_timer_create(ui_poll_timer_cb, 1000, NULL);
     ESP_ERROR_CHECK(ui_idle_init());
 
-    ESP_LOGI(TAG, "UI ready (split LRT | weather, clock in topbar, idle dim)");
+    ESP_LOGI(TAG, "UI ready (LRT 30 | weather+keys+chars 70, idle dim)");
     return ESP_OK;
 }

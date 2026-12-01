@@ -25,6 +25,8 @@ static char s_host[APP_MQTT_HOST_MAX];
 static uint16_t s_port;
 static ha_mqtt_weather_cb_t s_cb;
 static void *s_cb_user;
+static ha_mqtt_state_cb_t s_state_cb;
+static void *s_state_user;
 
 /* Reused across messages (MQTT task is single-threaded for DATA events). */
 static char *s_payload_buf;
@@ -118,6 +120,67 @@ static void handle_weather_payload(const char *data, int len)
     }
 }
 
+static bool topic_eq(const esp_mqtt_event_handle_t ev, const char *topic)
+{
+    if (ev == NULL || ev->topic == NULL || topic == NULL || ev->topic_len <= 0) {
+        return false;
+    }
+    size_t n = strlen(topic);
+    return (size_t)ev->topic_len == n && strncmp(ev->topic, topic, n) == 0;
+}
+
+static void subscribe_topics(void)
+{
+    if (s_client == NULL) {
+        return;
+    }
+    esp_mqtt_client_subscribe(s_client, HA_MQTT_TOPIC_WEATHER, 1);
+    esp_mqtt_client_subscribe(s_client, HA_MQTT_TOPIC_STATE_LIGHT_SHAPES, 1);
+    esp_mqtt_client_subscribe(s_client, HA_MQTT_TOPIC_STATE_LIGHT_IML, 1);
+    esp_mqtt_client_subscribe(s_client, HA_MQTT_TOPIC_STATE_DEHUM, 1);
+    ESP_LOGI(TAG, "subscribed weather + 3 HA state topics");
+}
+
+static bool parse_onoff(const char *data, int len, bool *on)
+{
+    if (data == NULL || on == NULL || len <= 0) {
+        return false;
+    }
+    while (len > 0 && (data[0] == ' ' || data[0] == '\t' || data[0] == '\n' || data[0] == '\r')) {
+        data++;
+        len--;
+    }
+    while (len > 0) {
+        char c = data[len - 1];
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+            break;
+        }
+        len--;
+    }
+    if (len == 2 && (data[0] == 'O' || data[0] == 'o') && (data[1] == 'N' || data[1] == 'n')) {
+        *on = true;
+        return true;
+    }
+    if (len == 3 && (data[0] == 'O' || data[0] == 'o') &&
+        (data[1] == 'F' || data[1] == 'f') && (data[2] == 'F' || data[2] == 'f')) {
+        *on = false;
+        return true;
+    }
+    return false;
+}
+
+static void handle_onoff_payload(ha_mqtt_dev_t dev, const char *data, int len)
+{
+    bool on = false;
+    if (!parse_onoff(data, len, &on)) {
+        ESP_LOGW(TAG, "ignore non ON/OFF state (dev=%d len=%d)", (int)dev, len);
+        return;
+    }
+    if (s_state_cb) {
+        s_state_cb(dev, on, s_state_user);
+    }
+}
+
 static void mqtt_event(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data)
 {
     (void)handler_args;
@@ -127,8 +190,8 @@ static void mqtt_event(void *handler_args, esp_event_base_t base, int32_t event_
     switch ((esp_mqtt_event_id_t)event_id) {
     case MQTT_EVENT_CONNECTED:
         s_connected = true;
-        ESP_LOGI(TAG, "connected; sub %s", HA_MQTT_TOPIC_WEATHER);
-        esp_mqtt_client_subscribe(s_client, HA_MQTT_TOPIC_WEATHER, 1);
+        ESP_LOGI(TAG, "connected");
+        subscribe_topics();
         break;
     case MQTT_EVENT_DISCONNECTED:
         s_connected = false;
@@ -137,19 +200,25 @@ static void mqtt_event(void *handler_args, esp_event_base_t base, int32_t event_
     case MQTT_EVENT_DATA:
         /* Ignore incomplete fragments (total > this chunk). MQTT_RX_BUF is 4K in PSRAM;
          * fragmented parse would only churn heap. */
-        if (ev->total_data_len > 0 && ev->data_len > 0 &&
-            ev->current_data_offset == 0 &&
-            ev->data_len == ev->total_data_len &&
-            ev->topic && ev->topic_len > 0 &&
-            (size_t)ev->topic_len == strlen(HA_MQTT_TOPIC_WEATHER) &&
-            strncmp(ev->topic, HA_MQTT_TOPIC_WEATHER, (size_t)ev->topic_len) == 0) {
+        if (ev->topic == NULL || ev->topic_len <= 0 || ev->data_len <= 0 ||
+            ev->current_data_offset != 0) {
+            break;
+        }
+        if (ev->data_len != ev->total_data_len) {
+            if (topic_eq(ev, HA_MQTT_TOPIC_WEATHER)) {
+                ESP_LOGW(TAG, "weather payload fragmented (%d/%d) — enlarge MQTT_RX_BUF",
+                         ev->data_len, ev->total_data_len);
+            }
+            break;
+        }
+        if (topic_eq(ev, HA_MQTT_TOPIC_WEATHER)) {
             handle_weather_payload(ev->data, ev->data_len);
-        } else if (ev->topic && ev->topic_len > 0 &&
-                   (size_t)ev->topic_len == strlen(HA_MQTT_TOPIC_WEATHER) &&
-                   strncmp(ev->topic, HA_MQTT_TOPIC_WEATHER, (size_t)ev->topic_len) == 0 &&
-                   ev->total_data_len > ev->data_len) {
-            ESP_LOGW(TAG, "weather payload fragmented (%d/%d) 鈥?enlarge MQTT_RX_BUF",
-                     ev->data_len, ev->total_data_len);
+        } else if (topic_eq(ev, HA_MQTT_TOPIC_STATE_LIGHT_SHAPES)) {
+            handle_onoff_payload(HA_MQTT_DEV_SHAPES, ev->data, ev->data_len);
+        } else if (topic_eq(ev, HA_MQTT_TOPIC_STATE_LIGHT_IML)) {
+            handle_onoff_payload(HA_MQTT_DEV_IML, ev->data, ev->data_len);
+        } else if (topic_eq(ev, HA_MQTT_TOPIC_STATE_DEHUM)) {
+            handle_onoff_payload(HA_MQTT_DEV_DEHUM, ev->data, ev->data_len);
         }
         break;
     case MQTT_EVENT_ERROR:
@@ -252,6 +321,12 @@ void ha_mqtt_set_weather_cb(ha_mqtt_weather_cb_t cb, void *user)
     s_cb_user = user;
 }
 
+void ha_mqtt_set_state_cb(ha_mqtt_state_cb_t cb, void *user)
+{
+    s_state_cb = cb;
+    s_state_user = user;
+}
+
 esp_err_t ha_mqtt_request_refresh(void)
 {
     if (!s_started) {
@@ -263,6 +338,25 @@ esp_err_t ha_mqtt_request_refresh(void)
     if (!s_connected || s_client == NULL) {
         return ESP_ERR_INVALID_STATE;
     }
-    int msg_id = esp_mqtt_client_publish(s_client, HA_MQTT_TOPIC_REFRESH, "1", 1, 0, 0);
+    int msg_id = esp_mqtt_client_publish(s_client, HA_MQTT_TOPIC_REFRESH, "1", 1, 1, 0);
+    return (msg_id >= 0) ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t ha_mqtt_publish_toggle(const char *topic)
+{
+    if (topic == NULL || topic[0] == '\0') {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_started) {
+        esp_err_t e = ha_mqtt_start();
+        if (e != ESP_OK) {
+            return e;
+        }
+    }
+    if (!s_connected || s_client == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    int msg_id = esp_mqtt_client_publish(s_client, topic, "TOGGLE", 0, 1, 0);
+    ESP_LOGI(TAG, "TOGGLE %s id=%d", topic, msg_id);
     return (msg_id >= 0) ? ESP_OK : ESP_FAIL;
 }
