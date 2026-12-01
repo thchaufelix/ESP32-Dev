@@ -294,8 +294,8 @@ esp_err_t ui_app_init(void)
 
     lv_obj_t *ctrls = lv_obj_create(wx_ctrls);
     lv_obj_set_width(ctrls, LV_PCT(100));
-    lv_obj_set_flex_grow(ctrls, 1);
-    lv_obj_set_style_min_height(ctrls, 72, 0);
+    lv_obj_set_height(ctrls, LV_SIZE_CONTENT);
+    lv_obj_set_style_min_height(ctrls, 0, 0);
     lv_obj_set_style_radius(ctrls, 0, 0);
     lv_obj_set_style_border_width(ctrls, 0, 0);
     lv_obj_set_style_pad_all(ctrls, 0, 0);

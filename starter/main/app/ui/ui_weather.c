@@ -532,7 +532,7 @@ void ui_weather_create(lv_obj_t *parent)
     lv_obj_set_style_pad_ver(parent, 6, 0);
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(parent, 8, 0);
+    lv_obj_set_style_pad_column(parent, 6, 0);
     lv_obj_clear_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *seg_place = make_wx_seg(parent, false);
@@ -545,16 +545,27 @@ void ui_weather_create(lv_obj_t *parent)
     lv_obj_add_flag(s_place, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_place, place_tap_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *seg_now = make_wx_seg(parent, true);
+    /* Current + 2h forecast sit together; leftover width goes to "other". */
+    lv_obj_t *now_pred = lv_obj_create(parent);
+    lv_obj_set_width(now_pred, LV_SIZE_CONTENT);
+    lv_obj_set_height(now_pred, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(now_pred, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(now_pred, 0, 0);
+    lv_obj_set_style_pad_all(now_pred, 0, 0);
+    lv_obj_set_flex_flow(now_pred, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(now_pred, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(now_pred, 4, 0);
+    lv_obj_clear_flag(now_pred, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *seg_now = make_wx_seg(now_pred, false);
     s_temp = lv_label_create(seg_now);
     label_set_text_if_changed(s_temp, "--°C");
     lv_obj_set_style_text_font(s_temp, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(s_temp, lv_color_hex(0xf0f4ff), 0);
 
     lv_obj_t *cond_row = lv_obj_create(seg_now);
-    lv_obj_set_width(cond_row, LV_PCT(100));
+    lv_obj_set_width(cond_row, LV_SIZE_CONTENT);
     lv_obj_set_height(cond_row, LV_SIZE_CONTENT);
-    lv_obj_set_style_min_width(cond_row, 0, 0);
     lv_obj_set_style_bg_opa(cond_row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(cond_row, 0, 0);
     lv_obj_set_style_pad_all(cond_row, 0, 0);
@@ -567,17 +578,15 @@ void ui_weather_create(lv_obj_t *parent)
     lv_image_set_src(s_icon, &wx_icon_generic);
     lv_obj_set_style_image_recolor(s_icon, lv_color_hex(0xe5e7eb), 0);
     lv_obj_set_style_image_recolor_opa(s_icon, LV_OPA_COVER, 0);
-    lv_obj_set_size(s_icon, 24, 24);
+    lv_obj_set_size(s_icon, 32, 32);
 
     s_condition = lv_label_create(cond_row);
     lv_label_set_text(s_condition, "撳地點更新");
     lv_obj_set_style_text_font(s_condition, font_tc_16(), 0);
     lv_obj_set_style_text_color(s_condition, lv_color_hex(0xe5e7eb), 0);
-    lv_obj_set_flex_grow(s_condition, 1);
-    lv_obj_set_style_min_width(s_condition, 0, 0);
     lv_label_set_long_mode(s_condition, LV_LABEL_LONG_CLIP);
 
-    s_hourly_box = lv_obj_create(parent);
+    s_hourly_box = lv_obj_create(now_pred);
     lv_obj_t *hourly = s_hourly_box;
     lv_obj_set_width(hourly, LV_SIZE_CONTENT);
     lv_obj_set_height(hourly, LV_SIZE_CONTENT);
@@ -585,11 +594,12 @@ void ui_weather_create(lv_obj_t *parent)
     lv_obj_set_style_bg_opa(hourly, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(hourly, 8, 0);
     lv_obj_set_style_border_width(hourly, 0, 0);
-    lv_obj_set_style_pad_all(hourly, 4, 0);
+    lv_obj_set_style_pad_hor(hourly, 2, 0);
+    lv_obj_set_style_pad_ver(hourly, 2, 0);
     lv_obj_set_flex_flow(hourly, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(hourly, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER,
+    lv_obj_set_flex_align(hourly, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(hourly, 8, 0);
+    lv_obj_set_style_pad_column(hourly, 4, 0);
     lv_obj_clear_flag(hourly, LV_OBJ_FLAG_SCROLLABLE);
 
     for (int i = 0; i < HOURLY_SLOTS; i++) {
@@ -611,7 +621,7 @@ void ui_weather_create(lv_obj_t *parent)
 
         s_hourly_icon[i] = lv_image_create(col);
         lv_image_set_src(s_hourly_icon[i], &wx_icon_generic);
-        lv_obj_set_size(s_hourly_icon[i], 22, 22);
+        lv_obj_set_size(s_hourly_icon[i], 32, 32);
         lv_obj_set_style_image_recolor(s_hourly_icon[i], lv_color_hex(0x6b7280), 0);
         lv_obj_set_style_image_recolor_opa(s_hourly_icon[i], LV_OPA_COVER, 0);
 
