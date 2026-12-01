@@ -554,7 +554,7 @@ void ui_weather_create(lv_obj_t *parent)
     lv_obj_set_style_pad_all(now_pred, 0, 0);
     lv_obj_set_flex_flow(now_pred, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(now_pred, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(now_pred, 4, 0);
+    lv_obj_set_style_pad_column(now_pred, 12, 0);
     lv_obj_clear_flag(now_pred, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *seg_now = make_wx_seg(now_pred, false);
