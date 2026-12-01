@@ -269,10 +269,10 @@ esp_err_t ui_app_init(void)
     lv_obj_clear_flag(right, LV_OBJ_FLAG_SCROLL_ELASTIC);
     lv_obj_clear_flag(right, LV_OBJ_FLAG_SCROLL_MOMENTUM);
 
-    /* Weather + keys share 50% of the right column; doodles take 50%. */
+    /* Weather + keys share 45% of the right column; doodles take 55%. */
     lv_obj_t *wx_ctrls = lv_obj_create(right);
     lv_obj_set_width(wx_ctrls, LV_PCT(100));
-    lv_obj_set_height(wx_ctrls, LV_PCT(50));
+    lv_obj_set_height(wx_ctrls, LV_PCT(45));
     lv_obj_set_style_min_height(wx_ctrls, 0, 0);
     lv_obj_set_style_radius(wx_ctrls, 0, 0);
     lv_obj_set_style_border_width(wx_ctrls, 0, 0);
@@ -303,11 +303,11 @@ esp_err_t ui_app_init(void)
 
     lv_obj_t *chars = lv_obj_create(right);
     lv_obj_set_width(chars, LV_PCT(100));
-    lv_obj_set_height(chars, LV_PCT(50));
+    lv_obj_set_height(chars, LV_PCT(55));
     lv_obj_set_style_min_height(chars, 0, 0);
     lv_obj_set_style_radius(chars, 0, 0);
     lv_obj_set_style_border_width(chars, 0, 0);
-    lv_obj_set_style_pad_all(chars, 0, 0);
+    lv_obj_set_style_pad_all(chars, 8, 0);
     lv_obj_clear_flag(chars, LV_OBJ_FLAG_SCROLLABLE);
 
     ui_lrt_schedule_create(left);
@@ -322,6 +322,6 @@ esp_err_t ui_app_init(void)
     lv_timer_create(ui_poll_timer_cb, 1000, NULL);
     ESP_ERROR_CHECK(ui_idle_init());
 
-    ESP_LOGI(TAG, "UI ready (LRT 40 | right 60: wx+keys 50 / chars 50, idle dim)");
+    ESP_LOGI(TAG, "UI ready (LRT 40 | right 60: wx+keys 45 / chars 55, idle dim)");
     return ESP_OK;
 }
