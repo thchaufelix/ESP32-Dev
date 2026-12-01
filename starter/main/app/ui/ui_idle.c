@@ -13,6 +13,7 @@
 #include "https_guard.h"
 #include "lvgl.h"
 #include "ui_lrt_schedule.h"
+#include "ui_weather.h"
 #include "waveshare_rgb_lcd_port.h"
 
 static const char *TAG = "ui_idle";
@@ -153,6 +154,7 @@ static void finish_wake(bool fetch_now)
     }
 
     if (esp_lv_adapter_lock(2000) == ESP_OK) {
+        ui_weather_chars_set_anim(true);
         ui_lrt_schedule_set_fetch_paused(false);
         if (fetch_now) {
             ui_lrt_schedule_request_refresh();
@@ -264,6 +266,7 @@ static void enter_idle(void)
     }
     s_wake_req = false;
     s_dimmed = true;
+    ui_weather_chars_set_anim(false);
     ui_lrt_schedule_set_fetch_paused(true);
     esp_err_t err = waveshare_rgb_lcd_backlight_off();
     if (err != ESP_OK) {

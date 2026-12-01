@@ -46,9 +46,11 @@ static uint32_t s_last_hourly_recolor[HOURLY_SLOTS];
 static lv_obj_t *s_fubuki_img;
 static lv_obj_t *s_gura_img;
 static lv_obj_t *s_char_row;
+static lv_obj_t *s_char_spacer;
 static char s_wx_state[WEATHER_HA_STATE_MAX];
 static const lv_image_dsc_t *s_fubuki_src;
 static const lv_image_dsc_t *s_gura_src;
+static bool s_chars_anim = true;
 
 static const lv_image_dsc_t *const s_fubuki_frames[] = {
     &fubuki_wx_day,
@@ -69,6 +71,7 @@ static const lv_image_dsc_t *const s_gura_frames[] = {
 static bool char_debug_on(void);
 static void chars_apply_rules(void);
 static void chars_set_clickable(bool on);
+static void chars_fit_to_spacer(lv_obj_t *spacer);
 
 static void fp_add_bytes(uint32_t *h, const void *data, size_t n)
 {
@@ -495,9 +498,16 @@ static void char_set_src(lv_obj_t *img, const lv_image_dsc_t *src, const lv_imag
     if (slot != NULL && *slot == src) {
         return;
     }
-    lv_image_set_src(img, src);
+    lv_gif_set_src(img, src);
+    lv_gif_set_loop_count(img, 0);
+    if (!s_chars_anim) {
+        lv_gif_pause(img);
+    }
     if (slot != NULL) {
         *slot = src;
+    }
+    if (s_char_spacer != NULL) {
+        chars_fit_to_spacer(s_char_spacer);
     }
 }
 
@@ -623,6 +633,22 @@ static void char_tap_cb(lv_event_t *e)
 void ui_weather_chars_on_device(void)
 {
     chars_apply_rules();
+}
+
+void ui_weather_chars_set_anim(bool run)
+{
+    s_chars_anim = run;
+    lv_obj_t *imgs[2] = { s_fubuki_img, s_gura_img };
+    for (int i = 0; i < 2; i++) {
+        if (imgs[i] == NULL) {
+            continue;
+        }
+        if (run) {
+            lv_gif_resume(imgs[i]);
+        } else {
+            lv_gif_pause(imgs[i]);
+        }
+    }
 }
 
 static lv_obj_t *make_wx_seg(lv_obj_t *parent, bool grow)
@@ -815,8 +841,10 @@ void ui_weather_create_chars(lv_obj_t *parent)
     s_fubuki_img = NULL;
     s_gura_img = NULL;
     s_char_row = NULL;
+    s_char_spacer = parent;
     s_fubuki_src = NULL;
     s_gura_src = NULL;
+    s_chars_anim = true;
     s_wx_state[0] = '\0';
     if (parent == NULL) {
         return;
@@ -845,11 +873,15 @@ void ui_weather_create_chars(lv_obj_t *parent)
     lv_obj_clear_flag(s_char_row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(s_char_row, LV_OBJ_FLAG_CLICKABLE);
 
-    s_fubuki_img = lv_image_create(s_char_row);
+    s_fubuki_img = lv_gif_create(s_char_row);
+    lv_gif_set_color_format(s_fubuki_img, LV_COLOR_FORMAT_RGB565);
+    lv_gif_set_auto_pause_invisible(s_fubuki_img, true);
     lv_obj_set_size(s_fubuki_img, CHAR_FRAME_W, CHAR_FRAME_H);
     lv_obj_add_event_cb(s_fubuki_img, char_tap_cb, LV_EVENT_CLICKED, NULL);
 
-    s_gura_img = lv_image_create(s_char_row);
+    s_gura_img = lv_gif_create(s_char_row);
+    lv_gif_set_color_format(s_gura_img, LV_COLOR_FORMAT_RGB565);
+    lv_gif_set_auto_pause_invisible(s_gura_img, true);
     lv_obj_set_size(s_gura_img, CHAR_FRAME_W, CHAR_FRAME_H);
     lv_obj_add_event_cb(s_gura_img, char_tap_cb, LV_EVENT_CLICKED, NULL);
 
@@ -862,6 +894,6 @@ void ui_weather_create_chars(lv_obj_t *parent)
     lv_obj_update_layout(parent);
     chars_fit_to_spacer(parent);
 
-    ESP_LOGI(TAG, "weather chars: fubuki weather + gura device");
+    ESP_LOGI(TAG, "weather chars: fubuki/gura GIF %dx%d", CHAR_FRAME_W, CHAR_FRAME_H);
 }
 
