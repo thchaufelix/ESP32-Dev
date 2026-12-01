@@ -8,6 +8,7 @@
 #include "esp_lv_adapter.h"
 #include "fonts.h"
 #include "ha_mqtt.h"
+#include "ui_weather.h"
 
 static const char *TAG = "ui_ha_ctrl";
 
@@ -238,6 +239,7 @@ static void on_state_unlocked(ha_mqtt_dev_t dev, bool on)
         s_dehum = st;
         refresh_btn_state(CTRL_DEHUM);
     }
+    ui_weather_chars_on_device();
 
     for (int i = 0; i < CTRL_COUNT; i++) {
         ctrl_btn_t *b = &s_btns[i];
@@ -408,4 +410,14 @@ void ui_ha_controls_create(lv_obj_t *parent)
     }
 
     ESP_LOGI(TAG, "HA control keys ready (one row: shapes/IML/group/dehum)");
+}
+
+bool ui_ha_dehum_is_on(void)
+{
+    return s_dehum == DEV_ON;
+}
+
+bool ui_ha_any_light_is_on(void)
+{
+    return s_shapes == DEV_ON || s_iml == DEV_ON;
 }

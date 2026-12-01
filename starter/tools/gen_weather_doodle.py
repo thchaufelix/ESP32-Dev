@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Convert weather rough-doodle JPGs: key white paper to panel #0e0e18, RGB565 LE."""
+"""Legacy Fubuki/Mio single-pose converter.
+
+Home characters now come from tools/gen_char_states.py (weather + Gura states).
+"""
 
 from __future__ import annotations
 

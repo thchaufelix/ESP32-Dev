@@ -49,6 +49,11 @@ typedef struct {
      * fetches. 0 = never auto-dim. Default 10. Clamped 0..180.
      */
     uint16_t display_idle_min;
+    /**
+     * When true, tapping Fubuki / Gura cycles poses and ignores weather /
+     * device-state mapping. Default false. Persisted in NVS.
+     */
+    bool char_debug;
 } app_settings_t;
 
 /** Defaults: LRT 1 min / 0-24 / 藍地; no pins; mqtt host empty, port 1883; idle 10. */

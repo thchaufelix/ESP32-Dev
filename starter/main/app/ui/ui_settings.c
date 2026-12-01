@@ -41,6 +41,8 @@ static int s_lrt_ps;
 static int s_lrt_pe;
 static int s_mqtt_port;
 static int s_idle_min;
+static bool s_char_debug;
+static lv_obj_t *s_debug_sw;
 
 static void format_val(char *buf, size_t n, int v, const char *suffix)
 {
@@ -91,6 +93,15 @@ static void spinner_plus_cb(lv_event_t *e)
         return;
     }
     spinner_adjust((spinner_ctx_t *)lv_event_get_user_data(e), 1);
+}
+
+static void debug_sw_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) {
+        return;
+    }
+    lv_obj_t *sw = lv_event_get_target(e);
+    s_char_debug = lv_obj_has_state(sw, LV_STATE_CHECKED);
 }
 
 static lv_obj_t *add_spinner_row(lv_obj_t *parent, const char *label, int *value,
@@ -269,6 +280,7 @@ static void save_btn_cb(lv_event_t *e)
     out.lrt.period_end_h = (uint8_t)s_lrt_pe;
     out.mqtt_port = (uint16_t)s_mqtt_port;
     out.display_idle_min = (uint16_t)s_idle_min;
+    out.char_debug = s_char_debug;
     const char *host = s_mqtt_host_ta ? lv_textarea_get_text(s_mqtt_host_ta) : "";
     snprintf(out.mqtt_host, sizeof(out.mqtt_host), "%s", host ? host : "");
 
@@ -297,8 +309,16 @@ static void load_draft_from_settings(void)
     s_lrt_pe = (int)cur->lrt.period_end_h;
     s_mqtt_port = (int)(cur->mqtt_port ? cur->mqtt_port : 1883);
     s_idle_min = (int)cur->display_idle_min;
+    s_char_debug = cur->char_debug;
     if (s_mqtt_host_ta) {
         lv_textarea_set_text(s_mqtt_host_ta, cur->mqtt_host);
+    }
+    if (s_debug_sw) {
+        if (s_char_debug) {
+            lv_obj_add_state(s_debug_sw, LV_STATE_CHECKED);
+        } else {
+            lv_obj_remove_state(s_debug_sw, LV_STATE_CHECKED);
+        }
     }
 }
 
@@ -312,6 +332,7 @@ static void build_page(void)
     s_kb_shade = NULL;
     s_mqtt_host_ta = NULL;
     s_station_btn_lbl = NULL;
+    s_debug_sw = NULL;
     ESP_LOGI(TAG, "building settings page (MQTT + LRT; no weather interval)");
 
     s_page = lv_obj_create(s_parent);
@@ -425,6 +446,39 @@ static void build_page(void)
     add_section_title(body, "Display");
 
     add_spinner_row(body, "Idle dim", &s_idle_min, 0, 180, "min");
+
+    lv_obj_t *dbg_row = lv_obj_create(body);
+    lv_obj_set_width(dbg_row, LV_PCT(100));
+    lv_obj_set_height(dbg_row, 44);
+    lv_obj_set_style_bg_opa(dbg_row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(dbg_row, 0, 0);
+    lv_obj_set_style_pad_all(dbg_row, 0, 0);
+    lv_obj_set_style_pad_hor(dbg_row, 4, 0);
+    lv_obj_set_flex_flow(dbg_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(dbg_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(dbg_row, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *dbg_lbl = lv_label_create(dbg_row);
+    lv_label_set_text(dbg_lbl, "Char debug");
+    lv_obj_set_style_text_font(dbg_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(dbg_lbl, lv_color_hex(0xd1d5db), 0);
+
+    s_debug_sw = lv_switch_create(dbg_row);
+    lv_obj_add_event_cb(s_debug_sw, debug_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    if (s_char_debug) {
+        lv_obj_add_state(s_debug_sw, LV_STATE_CHECKED);
+    }
+
+    lv_obj_t *dbg_hint = lv_label_create(body);
+    lv_label_set_text(dbg_hint,
+                      "On: tap Fubuki / Gura to cycle poses. Off: Fubuki follows weather,"
+                      " Gura follows dehumidifier / lights.");
+    lv_obj_set_width(dbg_hint, LV_PCT(100));
+    lv_obj_set_style_text_font(dbg_hint, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(dbg_hint, lv_color_hex(0x6b7280), 0);
+    lv_label_set_long_mode(dbg_hint, LV_LABEL_LONG_WRAP);
+
     lv_obj_t *idle_hint = lv_label_create(body);
     lv_label_set_text(idle_hint,
                       "0 = never. After N min with no touch: dim backlight, stop RGB/PCLK,"
@@ -470,6 +524,7 @@ void ui_settings_prepare(lv_obj_t *parent,
     s_kb_shade = NULL;
     s_mqtt_host_ta = NULL;
     s_station_btn_lbl = NULL;
+    s_debug_sw = NULL;
 }
 
 void ui_settings_show(void)
@@ -502,6 +557,7 @@ void ui_settings_hide(void)
     s_status = NULL;
     s_mqtt_host_ta = NULL;
     s_station_btn_lbl = NULL;
+    s_debug_sw = NULL;
     s_kb = NULL;
     s_kb_shade = NULL;
     s_built = false;

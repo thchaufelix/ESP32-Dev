@@ -12,8 +12,9 @@
 #include "wifi_manager.h"
 #include "wx_icons.h"
 #include "fonts.h"
-#include "fubuki_doodle.h"
-#include "mio_doodle.h"
+#include "char_states.h"
+#include "app_settings.h"
+#include "ui_ha_controls.h"
 
 static const char *TAG = "ui_weather";
 
@@ -43,8 +44,31 @@ static uint32_t s_last_main_recolor;
 static const lv_image_dsc_t *s_last_hourly_img[HOURLY_SLOTS];
 static uint32_t s_last_hourly_recolor[HOURLY_SLOTS];
 static lv_obj_t *s_fubuki_img;
-static lv_obj_t *s_mio_img;
+static lv_obj_t *s_gura_img;
 static lv_obj_t *s_char_row;
+static char s_wx_state[WEATHER_HA_STATE_MAX];
+static const lv_image_dsc_t *s_fubuki_src;
+static const lv_image_dsc_t *s_gura_src;
+
+static const lv_image_dsc_t *const s_fubuki_frames[] = {
+    &fubuki_wx_day,
+    &fubuki_wx_night,
+    &fubuki_wx_rain,
+    &fubuki_wx_cloud,
+    &fubuki_wx_unk,
+};
+#define FUBUKI_FRAME_COUNT ((int)(sizeof(s_fubuki_frames) / sizeof(s_fubuki_frames[0])))
+
+static const lv_image_dsc_t *const s_gura_frames[] = {
+    &gura_dehum,
+    &gura_relax,
+    &gura_rest,
+};
+#define GURA_FRAME_COUNT ((int)(sizeof(s_gura_frames) / sizeof(s_gura_frames[0])))
+
+static bool char_debug_on(void);
+static void chars_apply_rules(void);
+static void chars_set_clickable(bool on);
 
 static void fp_add_bytes(uint32_t *h, const void *data, size_t n)
 {
@@ -324,6 +348,9 @@ static void apply_weather(const weather_data_t *w)
     apply_hourly(w);
     set_updated_at_now(w);
     set_status_lbl("HA weather (MQTT)");
+
+    snprintf(s_wx_state, sizeof(s_wx_state), "%s", w->condition_en);
+    chars_apply_rules();
 }
 
 static void on_mqtt_weather(const weather_data_t *data, void *user)
@@ -387,6 +414,10 @@ void ui_weather_apply_settings(void)
 {
     /* Weather poll interval/period removed — HA MQTT retain/automation owns cadence.
      * Settings save only retargets broker IP/port. */
+    chars_set_clickable(char_debug_on());
+    if (!char_debug_on()) {
+        chars_apply_rules();
+    }
     if (wifi_manager_is_connected()) {
         esp_err_t e = ha_mqtt_apply_settings();
         ESP_LOGI(TAG, "mqtt apply_settings: %s", esp_err_to_name(e));
@@ -417,6 +448,83 @@ void ui_weather_set_status(const char *text)
 
 
 
+static bool char_debug_on(void)
+{
+    return app_settings_get()->char_debug;
+}
+
+static const lv_image_dsc_t *fubuki_for_weather(const char *state)
+{
+    if (state == NULL || state[0] == '\0') {
+        return &fubuki_wx_unk;
+    }
+    if (strcmp(state, "sunny") == 0) {
+        return &fubuki_wx_day;
+    }
+    if (strcmp(state, "clear-night") == 0) {
+        return &fubuki_wx_night;
+    }
+    if (strcmp(state, "rainy") == 0 || strcmp(state, "pouring") == 0 ||
+        strcmp(state, "lightning") == 0 || strcmp(state, "lightning-rainy") == 0 ||
+        strcmp(state, "hail") == 0 || strcmp(state, "snowy-rainy") == 0) {
+        return &fubuki_wx_rain;
+    }
+    if (strcmp(state, "cloudy") == 0 || strcmp(state, "partlycloudy") == 0 ||
+        strcmp(state, "fog") == 0) {
+        return &fubuki_wx_cloud;
+    }
+    return &fubuki_wx_unk;
+}
+
+static const lv_image_dsc_t *gura_for_device(void)
+{
+    if (ui_ha_dehum_is_on()) {
+        return &gura_dehum;
+    }
+    if (ui_ha_any_light_is_on()) {
+        return &gura_relax;
+    }
+    return &gura_rest;
+}
+
+static void char_set_src(lv_obj_t *img, const lv_image_dsc_t *src, const lv_image_dsc_t **slot)
+{
+    if (img == NULL || src == NULL) {
+        return;
+    }
+    if (slot != NULL && *slot == src) {
+        return;
+    }
+    lv_image_set_src(img, src);
+    if (slot != NULL) {
+        *slot = src;
+    }
+}
+
+static void chars_apply_rules(void)
+{
+    if (char_debug_on()) {
+        return;
+    }
+    char_set_src(s_fubuki_img, fubuki_for_weather(s_wx_state), &s_fubuki_src);
+    char_set_src(s_gura_img, gura_for_device(), &s_gura_src);
+}
+
+static void chars_set_clickable(bool on)
+{
+    lv_obj_t *imgs[2] = { s_fubuki_img, s_gura_img };
+    for (int i = 0; i < 2; i++) {
+        if (imgs[i] == NULL) {
+            continue;
+        }
+        if (on) {
+            lv_obj_add_flag(imgs[i], LV_OBJ_FLAG_CLICKABLE);
+        } else {
+            lv_obj_clear_flag(imgs[i], LV_OBJ_FLAG_CLICKABLE);
+        }
+    }
+}
+
 /** Scale one portrait into avail box (256 = 100% of native). */
 static void char_apply_scale(lv_obj_t *img, int32_t src_w, int32_t src_h, uint32_t scale)
 {
@@ -442,17 +550,17 @@ static void char_apply_scale(lv_obj_t *img, int32_t src_w, int32_t src_h, uint32
     lv_obj_set_size(img, w, h);
 }
 
-/** Fill spacer with Fubuki + Mio doodle side-by-side, shared max scale. */
+/** Fill spacer with Fubuki + Gura side-by-side, shared max scale. */
 static void chars_fit_to_spacer(lv_obj_t *spacer)
 {
-    if (spacer == NULL || s_fubuki_img == NULL || s_mio_img == NULL) {
+    if (spacer == NULL || s_fubuki_img == NULL || s_gura_img == NULL) {
         return;
     }
     lv_obj_update_layout(spacer);
     int32_t avail_h = lv_obj_get_content_height(spacer);
     int32_t avail_w = lv_obj_get_content_width(spacer);
-    const int32_t fb_w = FUBUKI_DOODLE_W, fb_h = FUBUKI_DOODLE_H;
-    const int32_t ch_w = MIO_DOODLE_W, ch_h = MIO_DOODLE_H;
+    const int32_t fb_w = CHAR_FRAME_W, fb_h = CHAR_FRAME_H;
+    const int32_t ch_w = CHAR_FRAME_W, ch_h = CHAR_FRAME_H;
     const int32_t margin = 4;
     const int32_t gap = 8;
     if (avail_h > margin) {
@@ -476,7 +584,7 @@ static void chars_fit_to_spacer(lv_obj_t *spacer)
         scale = 256;
     }
     char_apply_scale(s_fubuki_img, fb_w, fb_h, scale);
-    char_apply_scale(s_mio_img, ch_w, ch_h, scale);
+    char_apply_scale(s_gura_img, ch_w, ch_h, scale);
 }
 
 static void chars_spacer_size_cb(lv_event_t *e)
@@ -485,6 +593,36 @@ static void chars_spacer_size_cb(lv_event_t *e)
         return;
     }
     chars_fit_to_spacer(lv_event_get_target(e));
+}
+
+static int src_index(const lv_image_dsc_t *src, const lv_image_dsc_t *const *arr, int n)
+{
+    for (int i = 0; i < n; i++) {
+        if (arr[i] == src) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+static void char_tap_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED || !char_debug_on()) {
+        return;
+    }
+    lv_obj_t *tgt = lv_event_get_target(e);
+    if (tgt == s_fubuki_img) {
+        int i = (src_index(s_fubuki_src, s_fubuki_frames, FUBUKI_FRAME_COUNT) + 1) % FUBUKI_FRAME_COUNT;
+        char_set_src(s_fubuki_img, s_fubuki_frames[i], &s_fubuki_src);
+    } else if (tgt == s_gura_img) {
+        int i = (src_index(s_gura_src, s_gura_frames, GURA_FRAME_COUNT) + 1) % GURA_FRAME_COUNT;
+        char_set_src(s_gura_img, s_gura_frames[i], &s_gura_src);
+    }
+}
+
+void ui_weather_chars_on_device(void)
+{
+    chars_apply_rules();
 }
 
 static lv_obj_t *make_wx_seg(lv_obj_t *parent, bool grow)
@@ -675,8 +813,11 @@ void ui_weather_create(lv_obj_t *parent)
 void ui_weather_create_chars(lv_obj_t *parent)
 {
     s_fubuki_img = NULL;
-    s_mio_img = NULL;
+    s_gura_img = NULL;
     s_char_row = NULL;
+    s_fubuki_src = NULL;
+    s_gura_src = NULL;
+    s_wx_state[0] = '\0';
     if (parent == NULL) {
         return;
     }
@@ -705,19 +846,22 @@ void ui_weather_create_chars(lv_obj_t *parent)
     lv_obj_clear_flag(s_char_row, LV_OBJ_FLAG_CLICKABLE);
 
     s_fubuki_img = lv_image_create(s_char_row);
-    lv_image_set_src(s_fubuki_img, &fubuki_doodle_197x240);
-    lv_obj_set_size(s_fubuki_img, FUBUKI_DOODLE_W, FUBUKI_DOODLE_H);
-    lv_obj_clear_flag(s_fubuki_img, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(s_fubuki_img, CHAR_FRAME_W, CHAR_FRAME_H);
+    lv_obj_add_event_cb(s_fubuki_img, char_tap_cb, LV_EVENT_CLICKED, NULL);
 
-    s_mio_img = lv_image_create(s_char_row);
-    lv_image_set_src(s_mio_img, &mio_doodle_197x240);
-    lv_obj_set_size(s_mio_img, MIO_DOODLE_W, MIO_DOODLE_H);
-    lv_obj_clear_flag(s_mio_img, LV_OBJ_FLAG_CLICKABLE);
+    s_gura_img = lv_image_create(s_char_row);
+    lv_obj_set_size(s_gura_img, CHAR_FRAME_W, CHAR_FRAME_H);
+    lv_obj_add_event_cb(s_gura_img, char_tap_cb, LV_EVENT_CLICKED, NULL);
+
+    char_set_src(s_fubuki_img, &fubuki_wx_unk, &s_fubuki_src);
+    char_set_src(s_gura_img, &gura_rest, &s_gura_src);
+    chars_apply_rules();
+    chars_set_clickable(char_debug_on());
 
     lv_obj_add_event_cb(parent, chars_spacer_size_cb, LV_EVENT_SIZE_CHANGED, NULL);
     lv_obj_update_layout(parent);
     chars_fit_to_spacer(parent);
 
-    ESP_LOGI(TAG, "weather chars: fubuki+mio doodle");
+    ESP_LOGI(TAG, "weather chars: fubuki weather + gura device");
 }
 

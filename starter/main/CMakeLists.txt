@@ -64,8 +64,7 @@ idf_component_register(
         "assets/ui/icon_sun_down.c"
         "assets/ui/icon_settings.c"
         "assets/ui/icon_speed.c"
-        "assets/fubuki/fubuki_doodle.c"
-        "assets/mio/mio_doodle.c"
+        "assets/chars/char_states.c"
         "assets/fonts/font_genwan_tc_20.c"
         "assets/fonts/fonts.c"
         "../components/waveshare_rgb_lcd_port.c"
@@ -81,13 +80,18 @@ idf_component_register(
         "assets/weather_icons"
         "assets/lrt"
         "assets/ui"
-        "assets/fubuki"
-        "assets/mio"
+        "assets/chars"
         "assets/fonts"
         "../components"
     EMBED_FILES
-        "assets/fubuki/fubuki_doodle_197x240.bin"
-        "assets/mio/mio_doodle_197x240.bin"
+        "assets/chars/fubuki_wx_day_266x240.bin"
+        "assets/chars/fubuki_wx_night_266x240.bin"
+        "assets/chars/fubuki_wx_rain_266x240.bin"
+        "assets/chars/fubuki_wx_cloud_266x240.bin"
+        "assets/chars/fubuki_wx_unk_266x240.bin"
+        "assets/chars/gura_dehum_266x240.bin"
+        "assets/chars/gura_relax_266x240.bin"
+        "assets/chars/gura_rest_266x240.bin"
     REQUIRES
         nvs_flash
         esp_wifi
