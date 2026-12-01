@@ -2,14 +2,14 @@
 
 #include <stdint.h>
 
-extern const uint8_t fubuki_wx_day_266x240_bin_start[] asm("_binary_fubuki_wx_day_266x240_bin_start");
-extern const uint8_t fubuki_wx_night_266x240_bin_start[] asm("_binary_fubuki_wx_night_266x240_bin_start");
-extern const uint8_t fubuki_wx_rain_266x240_bin_start[] asm("_binary_fubuki_wx_rain_266x240_bin_start");
-extern const uint8_t fubuki_wx_cloud_266x240_bin_start[] asm("_binary_fubuki_wx_cloud_266x240_bin_start");
-extern const uint8_t fubuki_wx_unk_266x240_bin_start[] asm("_binary_fubuki_wx_unk_266x240_bin_start");
-extern const uint8_t gura_dehum_266x240_bin_start[] asm("_binary_gura_dehum_266x240_bin_start");
-extern const uint8_t gura_relax_266x240_bin_start[] asm("_binary_gura_relax_266x240_bin_start");
-extern const uint8_t gura_rest_266x240_bin_start[] asm("_binary_gura_rest_266x240_bin_start");
+extern const uint8_t fubuki_wx_day_244x240_bin_start[] asm("_binary_fubuki_wx_day_244x240_bin_start");
+extern const uint8_t fubuki_wx_night_244x240_bin_start[] asm("_binary_fubuki_wx_night_244x240_bin_start");
+extern const uint8_t fubuki_wx_rain_244x240_bin_start[] asm("_binary_fubuki_wx_rain_244x240_bin_start");
+extern const uint8_t fubuki_wx_cloud_244x240_bin_start[] asm("_binary_fubuki_wx_cloud_244x240_bin_start");
+extern const uint8_t fubuki_wx_unk_244x240_bin_start[] asm("_binary_fubuki_wx_unk_244x240_bin_start");
+extern const uint8_t gura_dehum_244x240_bin_start[] asm("_binary_gura_dehum_244x240_bin_start");
+extern const uint8_t gura_relax_244x240_bin_start[] asm("_binary_gura_relax_244x240_bin_start");
+extern const uint8_t gura_rest_244x240_bin_start[] asm("_binary_gura_rest_244x240_bin_start");
 
 #define FRAME_BYTES (CHAR_FRAME_W * CHAR_FRAME_H * 2)
 
@@ -21,7 +21,7 @@ const lv_image_dsc_t fubuki_wx_day = {
     .header.h = CHAR_FRAME_H,
     .header.stride = CHAR_FRAME_W * 2,
     .data_size = FRAME_BYTES,
-    .data = fubuki_wx_day_266x240_bin_start,
+    .data = fubuki_wx_day_244x240_bin_start,
 };
 
 const lv_image_dsc_t fubuki_wx_night = {
@@ -32,7 +32,7 @@ const lv_image_dsc_t fubuki_wx_night = {
     .header.h = CHAR_FRAME_H,
     .header.stride = CHAR_FRAME_W * 2,
     .data_size = FRAME_BYTES,
-    .data = fubuki_wx_night_266x240_bin_start,
+    .data = fubuki_wx_night_244x240_bin_start,
 };
 
 const lv_image_dsc_t fubuki_wx_rain = {
@@ -43,7 +43,7 @@ const lv_image_dsc_t fubuki_wx_rain = {
     .header.h = CHAR_FRAME_H,
     .header.stride = CHAR_FRAME_W * 2,
     .data_size = FRAME_BYTES,
-    .data = fubuki_wx_rain_266x240_bin_start,
+    .data = fubuki_wx_rain_244x240_bin_start,
 };
 
 const lv_image_dsc_t fubuki_wx_cloud = {
@@ -54,7 +54,7 @@ const lv_image_dsc_t fubuki_wx_cloud = {
     .header.h = CHAR_FRAME_H,
     .header.stride = CHAR_FRAME_W * 2,
     .data_size = FRAME_BYTES,
-    .data = fubuki_wx_cloud_266x240_bin_start,
+    .data = fubuki_wx_cloud_244x240_bin_start,
 };
 
 const lv_image_dsc_t fubuki_wx_unk = {
@@ -65,7 +65,7 @@ const lv_image_dsc_t fubuki_wx_unk = {
     .header.h = CHAR_FRAME_H,
     .header.stride = CHAR_FRAME_W * 2,
     .data_size = FRAME_BYTES,
-    .data = fubuki_wx_unk_266x240_bin_start,
+    .data = fubuki_wx_unk_244x240_bin_start,
 };
 
 const lv_image_dsc_t gura_dehum = {
@@ -76,7 +76,7 @@ const lv_image_dsc_t gura_dehum = {
     .header.h = CHAR_FRAME_H,
     .header.stride = CHAR_FRAME_W * 2,
     .data_size = FRAME_BYTES,
-    .data = gura_dehum_266x240_bin_start,
+    .data = gura_dehum_244x240_bin_start,
 };
 
 const lv_image_dsc_t gura_relax = {
@@ -87,7 +87,7 @@ const lv_image_dsc_t gura_relax = {
     .header.h = CHAR_FRAME_H,
     .header.stride = CHAR_FRAME_W * 2,
     .data_size = FRAME_BYTES,
-    .data = gura_relax_266x240_bin_start,
+    .data = gura_relax_244x240_bin_start,
 };
 
 const lv_image_dsc_t gura_rest = {
@@ -98,5 +98,5 @@ const lv_image_dsc_t gura_rest = {
     .header.h = CHAR_FRAME_H,
     .header.stride = CHAR_FRAME_W * 2,
     .data_size = FRAME_BYTES,
-    .data = gura_rest_266x240_bin_start,
+    .data = gura_rest_244x240_bin_start,
 };

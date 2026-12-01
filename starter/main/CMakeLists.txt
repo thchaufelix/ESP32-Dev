@@ -84,14 +84,14 @@ idf_component_register(
         "assets/fonts"
         "../components"
     EMBED_FILES
-        "assets/chars/fubuki_wx_day_266x240.bin"
-        "assets/chars/fubuki_wx_night_266x240.bin"
-        "assets/chars/fubuki_wx_rain_266x240.bin"
-        "assets/chars/fubuki_wx_cloud_266x240.bin"
-        "assets/chars/fubuki_wx_unk_266x240.bin"
-        "assets/chars/gura_dehum_266x240.bin"
-        "assets/chars/gura_relax_266x240.bin"
-        "assets/chars/gura_rest_266x240.bin"
+        "assets/chars/fubuki_wx_day_244x240.bin"
+        "assets/chars/fubuki_wx_night_244x240.bin"
+        "assets/chars/fubuki_wx_rain_244x240.bin"
+        "assets/chars/fubuki_wx_cloud_244x240.bin"
+        "assets/chars/fubuki_wx_unk_244x240.bin"
+        "assets/chars/gura_dehum_244x240.bin"
+        "assets/chars/gura_relax_244x240.bin"
+        "assets/chars/gura_rest_244x240.bin"
     REQUIRES
         nvs_flash
         esp_wifi

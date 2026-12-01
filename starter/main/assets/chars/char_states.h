@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-#define CHAR_FRAME_W 266
+#define CHAR_FRAME_W 244
 #define CHAR_FRAME_H 240
 
 extern const lv_image_dsc_t fubuki_wx_day;

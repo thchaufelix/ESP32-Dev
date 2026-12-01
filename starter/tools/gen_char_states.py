@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Slice Fubuki weather / unknown and Gura state sheets to RGB565 LE frames.
+"""Fit motion_set poses plus Fubuki unknown to RGB565 LE frames.
 
 Panel background #0e0e18. Edge-flood near-white paper only so white hair/kimono
 stays. All frames share one canvas so LVGL can swap src at the same size.
+
+Sources:
+  motion_set/fubuki_{sunny,night,rain,cloudy}  晴晝 / 晴夜 / 雨 / 陰多雲
+  rough_doodle/fubuki_unknow.jpg               unmatched weather (kept)
+  motion_set/gura_{work,normal,reset}          抽濕開 / 輕鬆 / 休息
 """
 
 from __future__ import annotations
@@ -10,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import pathlib
 import struct
+import tempfile
 from collections import deque
 
 from PIL import Image
@@ -21,21 +27,23 @@ CROP_PAD = 8
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ASSET_DIR = ROOT / "assets" / "rough_doodle"
+MOTION_DIR = ASSET_DIR / "motion_set"
 OUT_DIR = ROOT / "main" / "assets" / "chars"
+PREVIEW_DIR = pathlib.Path(tempfile.gettempdir()) / "char_preview"
 
-# Row-major from top-left: 晴晝, 晴夜, 雨, 陰／多雲.
-FUBUKI_WEATHER_STEMS = (
-    "fubuki_wx_day",
-    "fubuki_wx_night",
-    "fubuki_wx_rain",
-    "fubuki_wx_cloud",
+# stem, source, kind ("fubuki" seals the cropped kimono; "gura" uses default flood).
+POSE_JOBS: tuple[tuple[str, pathlib.Path, str], ...] = (
+    ("fubuki_wx_day", MOTION_DIR / "fubuki_sunny.webp", "fubuki"),
+    ("fubuki_wx_night", MOTION_DIR / "fubuki_night.webp", "fubuki"),
+    ("fubuki_wx_rain", MOTION_DIR / "fubuki_rain.webp", "fubuki"),
+    ("fubuki_wx_cloud", MOTION_DIR / "fubuki_cloudy.webp", "fubuki"),
+    ("fubuki_wx_unk", ASSET_DIR / "fubuki_unknow.jpg", "fubuki"),
+    ("gura_dehum", MOTION_DIR / "gura_work.webp", "gura"),
+    ("gura_relax", MOTION_DIR / "gura_normal.jpg", "gura"),
+    ("gura_rest", MOTION_DIR / "gura_reset.webp", "gura"),
 )
-# Left to right: 抽濕開, 輕鬆, 休息.
-GURA_STEMS = (
-    "gura_dehum",
-    "gura_relax",
-    "gura_rest",
-)
+FUBUKI_SEAL_PX = 32
+FUBUKI_THR = 8
 
 
 def rgb565_le(r: int, g: int, b: int) -> bytes:
@@ -168,6 +176,18 @@ def split_horizontal_blobs(im: Image.Image, bg: tuple[int, int, int], expected: 
     return cells
 
 
+def seal_bottom(im: Image.Image, px: int) -> Image.Image:
+    """Paint the cropped hem to panel BG so edge-flood cannot enter the kimono."""
+    im = im.copy()
+    pix = im.load()
+    h = im.height
+    y0 = max(0, h - px)
+    for y in range(y0, h):
+        for x in range(im.width):
+            pix[x, y] = BG
+    return im
+
+
 def key_and_crop(
     im: Image.Image,
     label: str,
@@ -256,39 +276,22 @@ def write_wrappers(stems: list[str], out_w: int, out_h: int) -> None:
 
 
 def main() -> None:
-    wx_src = ASSET_DIR / "fubuki_weather.jpg"
-    unk_src = ASSET_DIR / "fubuki_unknow.jpg"
-    gura_src = ASSET_DIR / "gura_state.jpg"
-    for p in (wx_src, unk_src, gura_src):
-        if not p.is_file():
-            raise SystemExit(f"missing {p}")
+    for _, src, _ in POSE_JOBS:
+        if not src.is_file():
+            raise SystemExit(f"missing {src}")
 
     jobs: list[tuple[str, Image.Image]] = []
-
-    print("fubuki_weather.jpg 2x2")
-    wx = Image.open(wx_src).convert("RGB")
-    for stem, cell in zip(FUBUKI_WEATHER_STEMS, split_grid(wx, 2, 2)):
-        jobs.append((stem, key_and_crop(cell, stem)))
-
-    print("fubuki_unknow.jpg")
-    unk = Image.open(unk_src).convert("RGB")
-    # Bust is cropped through the kimono: white cloth meets paper along the
-    # bottom with no outline, so edge-flood would eat hair/kimono. Seal the
-    # cut with panel BG before keying; paper still floods from top/sides.
-    seal = 32
-    pix = unk.load()
-    for y in range(unk.height - seal, unk.height):
-        for x in range(unk.width):
-            pix[x, y] = BG
-    jobs.append(("fubuki_wx_unk", key_and_crop(unk, "fubuki_wx_unk", seed_bottom=False, thr=8)))
-
-    print("gura_state.jpg")
-    gura = flood_key_white(Image.open(gura_src).convert("RGB"), BG, WHITE_THR)
-    for stem, cell in zip(GURA_STEMS, split_horizontal_blobs(gura, BG, 3)):
-        box = content_bbox(cell, BG, CROP_PAD)
-        crop = cell.crop(box)
-        print(f"  {stem}: {cell.size} -> crop {crop.size} box={box}")
-        jobs.append((stem, crop))
+    for stem, src, kind in POSE_JOBS:
+        print(f"{src.relative_to(ASSET_DIR.parent)} -> {stem} ({kind})")
+        im = Image.open(src).convert("RGB")
+        if kind == "fubuki":
+            # Bust is cropped through the kimono: white cloth meets paper along
+            # the bottom with no outline, so edge-flood would eat hair/kimono.
+            # Seal the cut with panel BG; paper still floods from top/sides.
+            im = seal_bottom(im, FUBUKI_SEAL_PX)
+            jobs.append((stem, key_and_crop(im, stem, seed_bottom=False, thr=FUBUKI_THR)))
+        else:
+            jobs.append((stem, key_and_crop(im, stem)))
 
     max_ratio = max(im.width / im.height for _, im in jobs)
     out_w = max(1, int(round(OUT_H * max_ratio)))
@@ -297,15 +300,23 @@ def main() -> None:
 
     stems = [stem for stem, _ in jobs]
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    for old in OUT_DIR.glob("*.bin"):
+        old.unlink()
+        print(f"removed stale {old.name}")
     for stem, crop in jobs:
         frame = fit_keep_aspect(crop, out_w, out_h, BG)
         bin_name = f"{stem}_{out_w}x{out_h}.bin"
         dest = OUT_DIR / bin_name
         raw = write_rgb565(frame, dest)
         sha = hashlib.sha256(raw).hexdigest()
+        preview = PREVIEW_DIR / f"{stem}.png"
+        frame.save(preview)
         print(f"wrote {dest.relative_to(ROOT)} {frame.width}x{frame.height} {len(raw)} bytes sha256={sha[:12]}")
 
     write_wrappers(stems, out_w, out_h)
+    print(f"previews in {PREVIEW_DIR}")
+    print(f"CMake EMBED_FILES stems: {[f'assets/chars/{s}_{out_w}x{out_h}.bin' for s in stems]}")
 
 
 if __name__ == "__main__":
