@@ -146,12 +146,13 @@ static void finish_wake(bool fetch_now)
 {
     note_activity();
     s_wake_req = false;
-    s_dimmed = false;
 
     esp_err_t err = waveshare_rgb_lcd_backlight_on();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "backlight_on failed: %s", esp_err_to_name(err));
+        return;
     }
+    s_dimmed = false;
 
     if (esp_lv_adapter_lock(2000) == ESP_OK) {
         ui_weather_chars_set_anim(true);
@@ -182,6 +183,42 @@ static bool drain_wake_cmds(void)
     return wake;
 }
 
+static bool try_rgb_wake(bool fetch_now, bool wait_release)
+{
+    if (wait_release) {
+        wait_touch_release();
+    }
+    if (s_rgb_off && rgb_start() != ESP_OK) {
+        ESP_LOGE(TAG, "wake RGB restore failed; stay dark");
+        return false;
+    }
+    finish_wake(fetch_now);
+    return !s_dimmed;
+}
+
+static void poll_until_awake(void)
+{
+    while (s_dimmed && s_rgb_off) {
+        if (touch_pressed() || s_wake_req) {
+            bool from_touch = touch_pressed();
+            if (!try_rgb_wake(true, from_touch)) {
+                vTaskDelay(pdMS_TO_TICKS(200));
+            }
+            continue;
+        }
+
+        idle_cmd_t extra;
+        if (xQueueReceive(s_cmd_q, &extra, pdMS_TO_TICKS(50)) != pdTRUE) {
+            continue;
+        }
+        if (extra == IDLE_CMD_WAKE || s_wake_req) {
+            if (!try_rgb_wake(false, false)) {
+                vTaskDelay(pdMS_TO_TICKS(200));
+            }
+        }
+    }
+}
+
 static void idle_worker(void *arg)
 {
     (void)arg;
@@ -193,8 +230,12 @@ static void idle_worker(void *arg)
         }
 
         if (cmd == IDLE_CMD_WAKE) {
-            /* Spurious wake with no enter in flight. */
-            if (s_dimmed && !s_rgb_off) {
+            if (!s_dimmed) {
+                continue;
+            }
+            if (s_rgb_off) {
+                poll_until_awake();
+            } else {
                 finish_wake(true);
             }
             continue;
@@ -217,37 +258,12 @@ static void idle_worker(void *arg)
         }
 
         if (drain_wake_cmds()) {
-            wait_touch_release();
-            if (rgb_start() == ESP_OK) {
-                finish_wake(true);
-            }
-            continue;
-        }
-
-        while (s_dimmed && s_rgb_off) {
-            if (touch_pressed() || s_wake_req) {
-                bool from_touch = touch_pressed();
-                if (from_touch) {
-                    wait_touch_release();
-                }
-                if (rgb_start() == ESP_OK) {
-                    finish_wake(true);
-                } else {
-                    ESP_LOGE(TAG, "wake RGB restore failed; stay dark");
-                }
-                break;
-            }
-
-            idle_cmd_t extra;
-            if (xQueueReceive(s_cmd_q, &extra, pdMS_TO_TICKS(50)) == pdTRUE) {
-                if (extra == IDLE_CMD_WAKE || s_wake_req) {
-                    if (rgb_start() == ESP_OK) {
-                        finish_wake(false);
-                    }
-                    break;
-                }
+            if (try_rgb_wake(true, true)) {
+                continue;
             }
         }
+
+        poll_until_awake();
     }
 }
 
@@ -256,7 +272,16 @@ static void queue_cmd(idle_cmd_t cmd)
     if (s_cmd_q == NULL) {
         return;
     }
-    (void)xQueueSend(s_cmd_q, &cmd, 0);
+    if (xQueueSend(s_cmd_q, &cmd, 0) == pdTRUE) {
+        return;
+    }
+    idle_cmd_t dumped;
+    if (xQueueReceive(s_cmd_q, &dumped, 0) == pdTRUE) {
+        ESP_LOGW(TAG, "cmd queue full, dropped %d for %d", (int)dumped, (int)cmd);
+    }
+    if (xQueueSend(s_cmd_q, &cmd, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "cmd %d dropped", (int)cmd);
+    }
 }
 
 static void enter_idle(void)

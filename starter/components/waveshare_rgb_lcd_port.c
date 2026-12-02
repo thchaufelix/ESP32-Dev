@@ -88,18 +88,28 @@ static esp_err_t waveshare_esp32_s3_touch_reset(void)
 esp_err_t waveshare_rgb_lcd_backlight_on(void)
 {
     uint8_t write_buf = 0x1E;
-
-    ESP_ERROR_CHECK(i2c_master_init_if_needed());
-    ESP_ERROR_CHECK(ch422g_init_for_output());
+    esp_err_t err = i2c_master_init_if_needed();
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = ch422g_init_for_output();
+    if (err != ESP_OK) {
+        return err;
+    }
     return i2c_write_bytes(0x38, &write_buf, 1);
 }
 
 esp_err_t waveshare_rgb_lcd_backlight_off(void)
 {
     uint8_t write_buf = 0x1A;
-
-    ESP_ERROR_CHECK(i2c_master_init_if_needed());
-    ESP_ERROR_CHECK(ch422g_init_for_output());
+    esp_err_t err = i2c_master_init_if_needed();
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = ch422g_init_for_output();
+    if (err != ESP_OK) {
+        return err;
+    }
     return i2c_write_bytes(0x38, &write_buf, 1);
 }
 

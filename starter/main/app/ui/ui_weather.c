@@ -72,6 +72,7 @@ static bool char_debug_on(void);
 static void chars_apply_rules(void);
 static void chars_set_clickable(bool on);
 static void chars_fit_to_spacer(lv_obj_t *spacer);
+static void char_kick_gif(lv_obj_t *img);
 
 static void fp_add_bytes(uint32_t *h, const void *data, size_t n)
 {
@@ -490,16 +491,42 @@ static const lv_image_dsc_t *gura_for_device(void)
     return &gura_rest;
 }
 
+static void char_kick_gif(lv_obj_t *img)
+{
+    if (img == NULL || !lv_gif_is_loaded(img)) {
+        return;
+    }
+    if (!s_chars_anim) {
+        lv_gif_pause(img);
+        return;
+    }
+    if (lv_obj_is_visible(img)) {
+        lv_gif_resume(img);
+    }
+}
+
 static void char_set_src(lv_obj_t *img, const lv_image_dsc_t *src, const lv_image_dsc_t **slot)
 {
     if (img == NULL || src == NULL) {
         return;
     }
-    if (slot != NULL && *slot == src) {
+    if (slot != NULL && *slot == src && lv_gif_is_loaded(img)) {
+        /* Same descriptor can still be a cleared canvas: lv_gif auto-pause
+         * on invisible skips gif_next_frame_task_cb and never resumes. */
+        char_kick_gif(img);
         return;
     }
+
+    bool vis = lv_obj_is_visible(img);
+    ESP_LOGI(TAG, "gif set_src img=%p src=%p visible=%d anim=%d",
+             (void *)img, (const void *)src, (int)vis, (int)s_chars_anim);
+
+    /* Decode frame 1 even before layout. Auto-pause-invisible would pause
+     * with a cleared buffer and leave a blank widget until the pose changes. */
+    lv_gif_set_auto_pause_invisible(img, false);
     lv_gif_set_src(img, src);
     lv_gif_set_loop_count(img, 0);
+    lv_gif_set_auto_pause_invisible(img, true);
     if (!s_chars_anim) {
         lv_gif_pause(img);
     }
@@ -508,6 +535,8 @@ static void char_set_src(lv_obj_t *img, const lv_image_dsc_t *src, const lv_imag
     }
     if (s_char_spacer != NULL) {
         chars_fit_to_spacer(s_char_spacer);
+    } else {
+        char_kick_gif(img);
     }
 }
 
@@ -595,6 +624,8 @@ static void chars_fit_to_spacer(lv_obj_t *spacer)
     }
     char_apply_scale(s_fubuki_img, fb_w, fb_h, scale);
     char_apply_scale(s_gura_img, ch_w, ch_h, scale);
+    char_kick_gif(s_fubuki_img);
+    char_kick_gif(s_gura_img);
 }
 
 static void chars_spacer_size_cb(lv_event_t *e)
@@ -894,6 +925,9 @@ void ui_weather_create_chars(lv_obj_t *parent)
     lv_obj_update_layout(parent);
     chars_fit_to_spacer(parent);
 
-    ESP_LOGI(TAG, "weather chars: fubuki/gura GIF %dx%d", CHAR_FRAME_W, CHAR_FRAME_H);
+    ESP_LOGI(TAG, "weather chars: fubuki/gura GIF %dx%d vis=%d/%d",
+             CHAR_FRAME_W, CHAR_FRAME_H,
+             (int)lv_obj_is_visible(s_fubuki_img),
+             (int)lv_obj_is_visible(s_gura_img));
 }
 
