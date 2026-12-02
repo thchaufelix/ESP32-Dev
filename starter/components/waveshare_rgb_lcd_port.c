@@ -5,6 +5,9 @@
 
 #include "waveshare_rgb_lcd_port.h"
 
+#include <stdlib.h>
+
+#include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_touch_gt911.h"
 #include "esp_log.h"
@@ -12,6 +15,52 @@
 
 static const char *TAG = "lcd_port";
 static i2c_master_bus_handle_t s_i2c_bus = NULL;
+
+/* Keep DOUBLE_FULL framebuffers across panel_del so idle-dim wake does not
+ * need a fresh 1.5 MB SPIRAM DMA alloc beside the GIF canvases. */
+#define RGB_FB_ALIGN 128
+static void *s_keep_fb[ESP_RGB_LCD_PANEL_MAX_FB_NUM];
+static uint8_t s_keep_fb_count;
+static size_t s_keep_fb_size;
+
+static esp_err_t rgb_keep_framebuffers(uint8_t num_fbs)
+{
+    const size_t fb_size = (size_t)EXAMPLE_LCD_H_RES * EXAMPLE_LCD_V_RES *
+                           (EXAMPLE_RGB_DATA_WIDTH / 8);
+    if (num_fbs == 0 || num_fbs > ESP_RGB_LCD_PANEL_MAX_FB_NUM) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_keep_fb_count == num_fbs && s_keep_fb_size == fb_size) {
+        return ESP_OK;
+    }
+    for (int i = 0; i < ESP_RGB_LCD_PANEL_MAX_FB_NUM; i++) {
+        if (s_keep_fb[i] != NULL) {
+            free(s_keep_fb[i]);
+            s_keep_fb[i] = NULL;
+        }
+    }
+    s_keep_fb_count = 0;
+    s_keep_fb_size = 0;
+    for (uint8_t i = 0; i < num_fbs; i++) {
+        s_keep_fb[i] = heap_caps_aligned_calloc(RGB_FB_ALIGN, 1, fb_size,
+                                                MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+        if (s_keep_fb[i] == NULL) {
+            ESP_LOGE(TAG, "persistent fb[%u] %u bytes failed (psram free=%u largest=%u)",
+                     i, (unsigned)fb_size,
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+            for (uint8_t j = 0; j < i; j++) {
+                free(s_keep_fb[j]);
+                s_keep_fb[j] = NULL;
+            }
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    s_keep_fb_count = num_fbs;
+    s_keep_fb_size = fb_size;
+    ESP_LOGI(TAG, "persistent RGB FBs: %u x %u bytes", num_fbs, (unsigned)fb_size);
+    return ESP_OK;
+}
 
 static esp_err_t i2c_master_init_if_needed(void)
 {
@@ -176,7 +225,15 @@ esp_err_t waveshare_esp32_s3_rgb_panel_new(esp_lv_adapter_tear_avoid_mode_t tear
         },
     };
 
-    esp_err_t err = esp_lcd_new_rgb_panel(&panel_config, panel_handle);
+    esp_err_t err = rgb_keep_framebuffers(num_fbs);
+    if (err != ESP_OK) {
+        return err;
+    }
+    for (uint8_t i = 0; i < num_fbs; i++) {
+        panel_config.user_fbs[i] = s_keep_fb[i];
+    }
+
+    err = esp_lcd_new_rgb_panel(&panel_config, panel_handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "esp_lcd_new_rgb_panel failed: %s", esp_err_to_name(err));
         *panel_handle = NULL;

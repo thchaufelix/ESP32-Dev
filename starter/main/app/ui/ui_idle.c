@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "app_settings.h"
+#include "esp_heap_caps.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
 #include "esp_lv_adapter.h"
@@ -78,6 +79,16 @@ static void wait_touch_release(void)
     }
 }
 
+static void log_heap(const char *where)
+{
+    ESP_LOGI(TAG, "%s: int=%u largest_int=%u psram=%u largest_psram=%u",
+             where,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+}
+
 static esp_err_t rgb_stop(void)
 {
     if (s_rgb_off) {
@@ -98,6 +109,7 @@ static esp_err_t rgb_stop(void)
     https_guard_set_rgb_panel(NULL);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "panel_del failed: %s", esp_err_to_name(err));
+        log_heap("panel_del fail");
         esp_lcd_panel_handle_t panel = NULL;
         if (waveshare_esp32_s3_rgb_panel_new(s_tear_mode, s_rotation, &panel) == ESP_OK) {
             *s_panel_slot = panel;
@@ -108,6 +120,7 @@ static esp_err_t rgb_stop(void)
     }
 
     s_rgb_off = true;
+    log_heap("idle rgb_stop");
     ESP_LOGI(TAG, "idle: RGB panel deleted (PCLK/DMA stopped)");
     return ESP_OK;
 }
@@ -121,16 +134,19 @@ static esp_err_t rgb_start(void)
         return ESP_ERR_INVALID_STATE;
     }
 
+    log_heap("wake rgb_start");
     esp_lcd_panel_handle_t panel = NULL;
     esp_err_t err = waveshare_esp32_s3_rgb_panel_new(s_tear_mode, s_rotation, &panel);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "rgb_panel_new failed: %s", esp_err_to_name(err));
+        log_heap("rgb_panel_new fail");
         return err;
     }
 
     err = esp_lv_adapter_sleep_recover(s_disp, panel, NULL);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "sleep_recover failed: %s", esp_err_to_name(err));
+        log_heap("sleep_recover fail");
         (void)esp_lcd_panel_del(panel);
         return err;
     }
