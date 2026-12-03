@@ -66,7 +66,7 @@ static bool check_ntp_ready(void)
     return timeinfo.tm_year >= (2020 - 1900);
 }
 
-/** Refresh status + topbar from live WiFi/NTP â€?call only on LVGL task. */
+/** Refresh status + topbar from live WiFi/NTP â€” call only on LVGL task. */
 static void refresh_status_ui(void)
 {
     wifi_mgr_state_t state = wifi_manager_get_state();

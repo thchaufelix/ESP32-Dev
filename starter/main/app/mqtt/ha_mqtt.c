@@ -92,7 +92,7 @@ static void handle_weather_payload(const char *data, int len)
 
     uint32_t raw_fp = fnv1a_buf(s_payload_buf, (size_t)len);
     if (s_have_raw_fp && raw_fp == s_last_raw_fp) {
-        /* Identical retained bytes 鈥?skip cJSON; still nudge UI for local clock. */
+        /* Identical retained bytes — skip cJSON; still nudge UI for local clock. */
         ESP_LOGD(TAG, "identical weather payload (%d B); skip parse", len);
         if (s_cb) {
             s_cb(s_wx, s_cb_user);
@@ -283,7 +283,7 @@ static void mqtt_event(void *handler_args, esp_event_base_t base, int32_t event_
 static esp_err_t start_with(const char *host, uint16_t port)
 {
     if (host == NULL || host[0] == '\0') {
-        ESP_LOGW(TAG, "broker host empty 鈥?set in Settings");
+        ESP_LOGW(TAG, "broker host empty - set in Settings");
         return ESP_ERR_INVALID_ARG;
     }
     if (!wifi_manager_is_connected()) {
