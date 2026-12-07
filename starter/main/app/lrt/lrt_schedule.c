@@ -16,13 +16,14 @@
 
 static const char *TAG = "lrt_sched";
 
-#define LRT_HTTP_BUF_SIZE  (6 * 1024)
+#define LRT_HTTP_BUF_SIZE  (32 * 1024)
 #define LRT_URL_MAX        160
 
 typedef struct {
     char *buf;
     size_t len;
     size_t cap;
+    bool overflow;
 } http_accum_t;
 
 static esp_err_t http_event_handler(esp_http_client_event_t *evt)
@@ -36,7 +37,8 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt)
         if (acc->len + (size_t)evt->data_len + 1 > acc->cap) {
             ESP_LOGE(TAG, "response too large (%u+%d > %u)",
                      (unsigned)acc->len, evt->data_len, (unsigned)acc->cap);
-            return ESP_ERR_NO_MEM;
+            acc->overflow = true;
+            return ESP_ERR_INVALID_SIZE;
         }
         memcpy(acc->buf + acc->len, evt->data, (size_t)evt->data_len);
         acc->len += (size_t)evt->data_len;
@@ -163,6 +165,7 @@ esp_err_t lrt_schedule_fetch(int station_id, lrt_schedule_t *out)
             .buf = buf,
             .len = 0,
             .cap = LRT_HTTP_BUF_SIZE,
+            .overflow = false,
         };
         buf[0] = '\0';
 
@@ -235,6 +238,13 @@ esp_err_t lrt_schedule_fetch(int station_id, lrt_schedule_t *out)
         ESP_LOGW(TAG, "HTTP attempt %d/%d failed err=%s status=%d len=%u",
                  attempt, LRT_HTTP_MAX_ATTEMPTS, esp_err_to_name(err),
                  status_code, (unsigned)body_len);
+
+        if (acc.overflow) {
+            ESP_LOGE(TAG, "abort retries: response exceeded %u B buffer",
+                     (unsigned)LRT_HTTP_BUF_SIZE);
+            err = ESP_ERR_INVALID_SIZE;
+            break;
+        }
 
         bool retry = (err == ESP_ERR_HTTP_CONNECT || err == ESP_ERR_HTTP_CONNECTING ||
                       err == ESP_ERR_TIMEOUT || err == ESP_ERR_HTTP_EAGAIN ||

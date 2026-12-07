@@ -45,6 +45,8 @@ static int s_keep_plat_id;
 static char s_hl_route[LRT_ROUTE_MAX];
 /** Station id last applied — clear highlight when it changes. */
 static int s_bound_station_id;
+static uint32_t s_fetch_gen;
+static bool s_refetch_pending;
 
 static void clear_route_highlight(void)
 {
@@ -499,8 +501,12 @@ static void apply_schedule(const lrt_schedule_t *sched)
 
 typedef struct {
     esp_err_t err;
+    int station_id;
+    uint32_t gen;
     lrt_schedule_t sched;
 } fetch_result_t;
+
+static void start_fetch(const char *pending_status);
 
 static void fetch_done_ui(void *param)
 {
@@ -509,6 +515,18 @@ static void fetch_done_ui(void *param)
 
     if (res == NULL) {
         set_status("Fetch error");
+        return;
+    }
+
+    if (res->gen != s_fetch_gen || res->station_id != s_bound_station_id) {
+        ESP_LOGI(TAG, "discard stale fetch (station=%d gen=%u != current %d gen=%u)",
+                 res->station_id, (unsigned)res->gen,
+                 s_bound_station_id, (unsigned)s_fetch_gen);
+        free(res);
+        if (s_refetch_pending && !s_fetch_paused && wifi_manager_is_connected()) {
+            s_refetch_pending = false;
+            start_fetch(NULL);
+        }
         return;
     }
 
@@ -522,17 +540,18 @@ static void fetch_done_ui(void *param)
         apply_schedule(&res->sched);
     }
     free(res);
+
+    if (s_refetch_pending && !s_fetch_paused && wifi_manager_is_connected()) {
+        s_refetch_pending = false;
+        start_fetch(NULL);
+    }
 }
 
 static void fetch_task(void *arg)
 {
-    (void)arg;
-    fetch_result_t *res = heap_caps_calloc(1, sizeof(*res), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    fetch_result_t *res = (fetch_result_t *)arg;
     if (res == NULL) {
-        res = calloc(1, sizeof(*res));
-    }
-    if (res == NULL) {
-        ESP_LOGE(TAG, "result alloc failed");
+        ESP_LOGE(TAG, "missing result arg");
         s_fetching = false;
         if (esp_lv_adapter_lock(200) == ESP_OK) {
             set_status("Out of memory");
@@ -542,14 +561,10 @@ static void fetch_task(void *arg)
         return;
     }
 
-    const app_settings_t *cfg = app_settings_get();
-    int station_id = cfg ? (int)cfg->lrt_station_id : LRT_STATION_DEFAULT;
-    if (!lrt_station_id_valid(station_id)) {
-        station_id = LRT_STATION_DEFAULT;
-    }
-    res->err = lrt_schedule_fetch(station_id, &res->sched);
-    ESP_LOGI(TAG, "fetch done station=%d err=%s count=%u",
-             station_id, esp_err_to_name(res->err), (unsigned)res->sched.count);
+    res->err = lrt_schedule_fetch(res->station_id, &res->sched);
+    ESP_LOGI(TAG, "fetch done station=%d gen=%u err=%s count=%u",
+             res->station_id, (unsigned)res->gen,
+             esp_err_to_name(res->err), (unsigned)res->sched.count);
 
     if (esp_lv_adapter_lock(500) == ESP_OK) {
         fetch_done_ui(res);
@@ -572,18 +587,37 @@ static void start_fetch(const char *pending_status)
         return;
     }
 
+    fetch_result_t *res = heap_caps_calloc(1, sizeof(*res), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (res == NULL) {
+        res = calloc(1, sizeof(*res));
+    }
+    if (res == NULL) {
+        ESP_LOGE(TAG, "result alloc failed");
+        set_status("Out of memory");
+        return;
+    }
+
+    const app_settings_t *cfg = app_settings_get();
+    int station_id = cfg ? (int)cfg->lrt_station_id : LRT_STATION_DEFAULT;
+    if (!lrt_station_id_valid(station_id)) {
+        station_id = LRT_STATION_DEFAULT;
+    }
+    res->station_id = station_id;
+    res->gen = s_fetch_gen;
+
     s_fetching = true;
     if (pending_status) {
         set_status(pending_status);
     }
 
     /* Stack in PSRAM: 8KB internal stack was starving TLS (-0x008D / NO_MEM). */
-    BaseType_t ok = xTaskCreateWithCaps(fetch_task, "lrt_fetch", 8192, NULL, 5, NULL,
+    BaseType_t ok = xTaskCreateWithCaps(fetch_task, "lrt_fetch", 8192, res, 5, NULL,
                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (ok != pdPASS) {
-        ok = xTaskCreate(fetch_task, "lrt_fetch", 6144, NULL, 5, NULL);
+        ok = xTaskCreate(fetch_task, "lrt_fetch", 6144, res, 5, NULL);
     }
     if (ok != pdPASS) {
+        free(res);
         s_fetching = false;
         set_status("Task create failed");
     }
@@ -648,6 +682,7 @@ void ui_lrt_schedule_apply_settings(void)
     int sid = cfg ? (int)cfg->lrt_station_id : LRT_STATION_DEFAULT;
     if (s_bound_station_id >= 0 && s_bound_station_id != sid) {
         clear_route_highlight();
+        s_fetch_gen++;
         ESP_LOGI(TAG, "station change %d -> %d; cleared route highlight",
                  s_bound_station_id, sid);
     }
@@ -673,8 +708,14 @@ void ui_lrt_schedule_apply_settings(void)
     }
     /* Immediate feedback when Save lands inside the active window. */
     if (!s_fetch_paused && in_period && wifi_manager_is_connected()) {
-        start_fetch(NULL);
+        if (s_fetching) {
+            s_refetch_pending = true;
+        } else {
+            s_refetch_pending = false;
+            start_fetch(NULL);
+        }
     } else if (!in_period) {
+        s_refetch_pending = false;
         set_status("Outside update period");
         ESP_LOGI(TAG, "skip fetch: outside period window");
     }
@@ -728,6 +769,8 @@ void ui_lrt_schedule_create(lv_obj_t *parent)
     s_cached = NULL;
     clear_route_highlight();
     s_bound_station_id = (int)app_settings_get()->lrt_station_id;
+    s_fetch_gen = 0;
+    s_refetch_pending = false;
 
     lv_obj_set_style_bg_color(parent, lv_color_hex(0x0e0e18), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
