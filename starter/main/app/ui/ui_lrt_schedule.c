@@ -31,6 +31,7 @@ static lv_timer_t *s_period_timer;
 static volatile bool s_fetching;
 static bool s_fetch_paused;
 static bool s_have_data;
+static bool s_rebuild_pending;
 
 /** Cached last good schedule (PSRAM) so platform cycle can rebuild without refetch. */
 static lrt_schedule_t *s_cached;
@@ -242,13 +243,27 @@ static void add_car_icons(lv_obj_t *parent, int n)
 
 static void rebuild_current_platform(void);
 
+static void rebuild_platform_async_cb(void *arg)
+{
+    (void)arg;
+    s_rebuild_pending = false;
+    if (s_list == NULL) {
+        return;
+    }
+    rebuild_current_platform();
+}
+
 static void row_tap_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
         return;
     }
-    const char *route = (const char *)lv_event_get_user_data(e);
-    if (route == NULL || route[0] == '\0') {
+    size_t idx = (size_t)(uintptr_t)lv_event_get_user_data(e);
+    if (s_cached == NULL || idx >= s_cached->count) {
+        return;
+    }
+    const char *route = s_cached->entries[idx].route_no;
+    if (route[0] == '\0') {
         return;
     }
     if (route_is_highlighted(route)) {
@@ -258,11 +273,16 @@ static void row_tap_cb(lv_event_t *e)
         snprintf(s_hl_route, sizeof(s_hl_route), "%s", route);
         ESP_LOGI(TAG, "route highlight -> %s", s_hl_route);
     }
-    rebuild_current_platform();
+    if (!s_rebuild_pending) {
+        s_rebuild_pending = true;
+        if (lv_async_call(rebuild_platform_async_cb, NULL) != LV_RESULT_OK) {
+            s_rebuild_pending = false;
+        }
+    }
 }
 
 /** Row: route/dest LEFT + car icons; minutes RIGHT (green). */
-static void add_row(lv_obj_t *list, const lrt_entry_t *e)
+static void add_row(lv_obj_t *list, size_t entry_idx, const lrt_entry_t *e)
 {
     /* Chinese dest (GenWan); English ETA (Montserrat); larger route no. */
     const char *dest = (e->dest_ch[0] != '\0') ? e->dest_ch : e->dest_en;
@@ -285,8 +305,7 @@ static void add_row(lv_obj_t *list, const lrt_entry_t *e)
     lv_obj_set_style_margin_bottom(row, 6, 0);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-    /* Pointer into s_cached entry; valid until next schedule replace. */
-    lv_obj_add_event_cb(row, row_tap_cb, LV_EVENT_CLICKED, (void *)e->route_no);
+    lv_obj_add_event_cb(row, row_tap_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)entry_idx);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
@@ -350,7 +369,7 @@ static void rebuild_current_platform(void)
             eid = 1;
         }
         if (eid == pid) {
-            add_row(s_list, e);
+            add_row(s_list, i, e);
         }
     }
 }
@@ -754,6 +773,8 @@ bool ui_lrt_schedule_is_fetch_paused(void)
 
 void ui_lrt_schedule_create(lv_obj_t *parent)
 {
+    lv_async_call_cancel(rebuild_platform_async_cb, NULL);
+    s_rebuild_pending = false;
     s_root = parent;
     s_period_timer = NULL;
     s_fetching = false;

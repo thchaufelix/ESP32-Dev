@@ -22,12 +22,34 @@ static ui_lrt_station_picker_picked_cb_t s_picked_cb;
 static void *s_user;
 static bool s_visible;
 static bool s_built;
+static bool s_rebuild_pending;
 static int s_selected_id;
 /** Collapse state for 屯門 / 元朗 / 天水圍 (index = lrt_district_t). */
 static bool s_district_expanded[DISTRICT_COUNT];
 static bool s_expand_inited;
 
 static void rebuild_body(void);
+
+static void rebuild_body_async_cb(void *arg)
+{
+    (void)arg;
+    s_rebuild_pending = false;
+    if (!s_visible || s_body == NULL) {
+        return;
+    }
+    rebuild_body();
+}
+
+static void schedule_rebuild_body(void)
+{
+    if (s_rebuild_pending) {
+        return;
+    }
+    s_rebuild_pending = true;
+    if (lv_async_call(rebuild_body_async_cb, NULL) != LV_RESULT_OK) {
+        s_rebuild_pending = false;
+    }
+}
 
 static void set_status(const char *text)
 {
@@ -72,7 +94,7 @@ static void pin_btn_cb(lv_event_t *e)
             return;
         }
         set_status("Unpinned");
-        rebuild_body();
+        schedule_rebuild_body();
         return;
     }
 
@@ -92,7 +114,7 @@ static void pin_btn_cb(lv_event_t *e)
         return;
     }
     set_status("Pinned");
-    rebuild_body();
+    schedule_rebuild_body();
 }
 
 static void district_hdr_cb(lv_event_t *e)
@@ -105,7 +127,7 @@ static void district_hdr_cb(lv_event_t *e)
         return;
     }
     s_district_expanded[di] = !s_district_expanded[di];
-    rebuild_body();
+    schedule_rebuild_body();
 }
 
 static void style_station_name_btn(lv_obj_t *btn, bool selected)
@@ -376,6 +398,7 @@ void ui_lrt_station_picker_prepare(lv_obj_t *parent,
     s_user = user;
     s_visible = false;
     s_built = false;
+    s_rebuild_pending = false;
     s_page = NULL;
     s_body = NULL;
     s_status = NULL;
@@ -396,11 +419,15 @@ void ui_lrt_station_picker_show(void)
 
     /* Rebuild each show so highlight / pins match NVS. */
     if (s_page) {
-        lv_obj_del(s_page);
+        lv_async_call_cancel(rebuild_body_async_cb, NULL);
+        s_rebuild_pending = false;
+        lv_obj_t *page = s_page;
         s_page = NULL;
         s_body = NULL;
         s_status = NULL;
         s_built = false;
+        lv_obj_add_flag(page, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_delete_async(page);
     }
     build_page();
     if (s_page == NULL) {
@@ -414,14 +441,18 @@ void ui_lrt_station_picker_show(void)
 void ui_lrt_station_picker_hide(void)
 {
     s_visible = false;
+    lv_async_call_cancel(rebuild_body_async_cb, NULL);
+    s_rebuild_pending = false;
     if (s_page == NULL) {
         return;
     }
-    lv_obj_del(s_page);
+    lv_obj_t *page = s_page;
     s_page = NULL;
     s_body = NULL;
     s_status = NULL;
     s_built = false;
+    lv_obj_add_flag(page, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_delete_async(page);
 }
 
 bool ui_lrt_station_picker_is_visible(void)

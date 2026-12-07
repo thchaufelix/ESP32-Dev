@@ -33,14 +33,6 @@ static bool s_weather_kicked;
 static bool s_lrt_kicked;
 
 #define TOPBAR_H 40
-/** Delay between first LRT and weather HTTPS so TLS/heap are not contended. */
-#define FIRST_FETCH_STAGGER_MS  6000
-
-static void weather_kick_timer_cb(lv_timer_t *timer)
-{
-    (void)timer;
-    ui_weather_request_refresh();
-}
 
 static void ensure_ntp(void)
 {
@@ -86,15 +78,14 @@ static void refresh_status_ui(void)
             ui_clock_set_status_unlocked("WiFi OK - syncing time...");
         }
 
-        /* Sequential first fetch: LRT now, weather after stagger (HTTPS guard also serializes). */
+        /* Start LRT fetch and MQTT weather/controls immediately once WiFi is up. */
         if (!s_lrt_kicked) {
             s_lrt_kicked = true;
             ui_lrt_schedule_request_refresh();
         }
         if (!s_weather_kicked) {
             s_weather_kicked = true;
-            lv_timer_t *t_wx = lv_timer_create(weather_kick_timer_cb, FIRST_FETCH_STAGGER_MS, NULL);
-            lv_timer_set_repeat_count(t_wx, 1);
+            ui_weather_request_refresh();
         }
     } else {
         s_weather_kicked = false;

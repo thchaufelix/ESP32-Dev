@@ -10,6 +10,8 @@
 #include "app_settings.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "mqtt_client.h"
 #include "wifi_manager.h"
 
@@ -20,8 +22,12 @@ static const char *TAG = "ha_mqtt";
 #define MQTT_PAYLOAD_MAX 4096
 
 static esp_mqtt_client_handle_t s_client;
-static bool s_started;
-static bool s_connected;
+static volatile bool s_started;
+static volatile bool s_connected;
+static volatile bool s_stopping;
+static volatile bool s_reapply_busy;
+static volatile bool s_reapply_again;
+static portMUX_TYPE s_reapply_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_host[APP_MQTT_HOST_MAX];
 static uint16_t s_port;
 static ha_mqtt_weather_cb_t s_cb;
@@ -247,6 +253,9 @@ static void mqtt_event(void *handler_args, esp_event_base_t base, int32_t event_
         ESP_LOGW(TAG, "disconnected");
         break;
     case MQTT_EVENT_DATA:
+        if (s_stopping) {
+            break;
+        }
         /* Ignore incomplete fragments (total > this chunk). MQTT_RX_BUF is 4K in PSRAM;
          * fragmented parse would only churn heap. */
         if (ev->topic == NULL || ev->topic_len <= 0 || ev->data_len <= 0 ||
@@ -299,7 +308,7 @@ static esp_err_t start_with(const char *host, uint16_t port)
         .buffer.out_size = MQTT_OUT_BUF,
         .network.disable_auto_reconnect = false,
         .session.keepalive = 60,
-        .credentials.client_id = "esp32-dev-weather",
+        .credentials.client_id = HA_MQTT_DEVICE_ID,
     };
 
     s_client = esp_mqtt_client_init(&cfg);
@@ -326,32 +335,96 @@ esp_err_t ha_mqtt_start(void)
     if (s_started) {
         return ESP_OK;
     }
-    const app_settings_t *cfg = app_settings_get();
-    return start_with(cfg->mqtt_host, cfg->mqtt_port ? cfg->mqtt_port : 1883);
+    app_settings_t cfg;
+    app_settings_copy(&cfg);
+    return start_with(cfg.mqtt_host, cfg.mqtt_port ? cfg.mqtt_port : 1883);
+}
+
+static void mqtt_reapply_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        app_settings_t cfg;
+        app_settings_copy(&cfg);
+        const char *host = cfg.mqtt_host;
+        uint16_t port = cfg.mqtt_port ? cfg.mqtt_port : 1883;
+
+        ESP_LOGI(TAG, "broker reapply -> %s:%u (was %s:%u)",
+                 host[0] ? host : "-", (unsigned)port,
+                 s_host[0] ? s_host : "-", (unsigned)s_port);
+        ha_mqtt_stop();
+        if (wifi_manager_is_connected() && host[0] != '\0') {
+            esp_err_t err = start_with(host, port);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "reapply start_with failed: %s", esp_err_to_name(err));
+            }
+        }
+
+        bool again = false;
+        taskENTER_CRITICAL(&s_reapply_mux);
+        if (s_reapply_again) {
+            s_reapply_again = false;
+            again = true;
+        } else {
+            s_reapply_busy = false;
+        }
+        taskEXIT_CRITICAL(&s_reapply_mux);
+        if (!again) {
+            break;
+        }
+    }
+    vTaskDelete(NULL);
 }
 
 esp_err_t ha_mqtt_apply_settings(void)
 {
-    const app_settings_t *cfg = app_settings_get();
-    const char *host = cfg->mqtt_host;
-    uint16_t port = cfg->mqtt_port ? cfg->mqtt_port : 1883;
+    app_settings_t cfg;
+    app_settings_copy(&cfg);
+    const char *host = cfg.mqtt_host;
+    uint16_t port = cfg.mqtt_port ? cfg.mqtt_port : 1883;
 
-    if (s_started && strcmp(s_host, host) == 0 && s_port == port) {
+    if (!s_reapply_busy && s_started && strcmp(s_host, host) == 0 && s_port == port) {
         ESP_LOGI(TAG, "broker unchanged (%s:%u)", s_host, (unsigned)s_port);
         return ESP_OK;
     }
 
-    ESP_LOGI(TAG, "broker change -> %s:%u (was %s:%u)", host, (unsigned)port,
-             s_host[0] ? s_host : "-", (unsigned)s_port);
-    ha_mqtt_stop();
-    if (!wifi_manager_is_connected()) {
-        return ESP_ERR_INVALID_STATE;
+    if (!s_started && !s_reapply_busy) {
+        if (!wifi_manager_is_connected()) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        return start_with(host, port);
     }
-    return start_with(host, port);
+
+    bool need_spawn = false;
+    taskENTER_CRITICAL(&s_reapply_mux);
+    if (s_reapply_busy) {
+        s_reapply_again = true;
+    } else {
+        s_reapply_busy = true;
+        s_reapply_again = false;
+        need_spawn = true;
+    }
+    taskEXIT_CRITICAL(&s_reapply_mux);
+
+    if (!need_spawn) {
+        return ESP_OK;
+    }
+
+    BaseType_t ok = xTaskCreate(mqtt_reapply_task, "mqtt_reapply", 4096, NULL, 5, NULL);
+    if (ok != pdPASS) {
+        taskENTER_CRITICAL(&s_reapply_mux);
+        s_reapply_busy = false;
+        s_reapply_again = false;
+        taskEXIT_CRITICAL(&s_reapply_mux);
+        ESP_LOGE(TAG, "mqtt_reapply task create failed");
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
 }
 
 void ha_mqtt_stop(void)
 {
+    s_stopping = true;
     if (s_client) {
         esp_mqtt_client_stop(s_client);
         esp_mqtt_client_destroy(s_client);
@@ -359,6 +432,7 @@ void ha_mqtt_stop(void)
     }
     s_started = false;
     s_connected = false;
+    s_stopping = false;
 }
 
 bool ha_mqtt_is_connected(void)

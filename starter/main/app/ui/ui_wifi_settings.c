@@ -213,7 +213,7 @@ static void build_page(void)
     lv_obj_align(s_ssid_ta, LV_ALIGN_TOP_MID, 0, 124);
     lv_textarea_set_one_line(s_ssid_ta, true);
     lv_textarea_set_max_length(s_ssid_ta, WIFI_MGR_SSID_MAX);
-    lv_textarea_set_placeholder_text(s_ssid_ta, "Felix-Deco");
+    lv_textarea_set_placeholder_text(s_ssid_ta, "Your 2.4GHz SSID");
     lv_obj_add_event_cb(s_ssid_ta, ta_focused_cb, LV_EVENT_FOCUSED, NULL);
     lv_obj_add_event_cb(s_ssid_ta, ta_focused_cb, LV_EVENT_CLICKED, NULL);
 
@@ -289,12 +289,11 @@ void ui_wifi_settings_hide(void)
     if (s_kb) {
         lv_keyboard_set_textarea(s_kb, NULL);
     }
-    s_active_ta = NULL;
-    /* Destroy (do not merely HIDDEN): LVGL objs are often <=256B and land in
-     * internal DRAM via SPIRAM_MALLOC_ALWAYSINTERNAL, so keep-alive overlays
-     * permanently raise DRAM%. Keyboard/shade are children of s_page and go
-     * with it. Rebuild lazily on next show. */
-    lv_obj_del(s_page);
+    /* Destroy asynchronously (do not merely HIDDEN): LVGL objs are often <=256B
+     * and land in internal DRAM via SPIRAM_MALLOC_ALWAYSINTERNAL, so keep-alive
+     * overlays permanently raise DRAM%. Keyboard/shade are children of s_page
+     * and go with it. Rebuild lazily on next show. */
+    lv_obj_t *page = s_page;
     s_page = NULL;
     s_hdr = NULL;
     s_status = NULL;
@@ -305,6 +304,8 @@ void ui_wifi_settings_hide(void)
     s_kb_shade = NULL;
     s_active_ta = NULL;
     s_built = false;
+    lv_obj_add_flag(page, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_delete_async(page);
 }
 
 bool ui_wifi_settings_is_visible(void)

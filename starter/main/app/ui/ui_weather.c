@@ -34,7 +34,6 @@ static lv_obj_t *s_status;
 static lv_obj_t *s_hourly_time[HOURLY_SLOTS];
 static lv_obj_t *s_hourly_icon[HOURLY_SLOTS];
 static lv_obj_t *s_hourly_temp[HOURLY_SLOTS];
-static volatile bool s_fetching;
 static bool s_have_data;
 static bool s_mqtt_hooked;
 static uint32_t s_last_fp;
@@ -112,9 +111,7 @@ static uint32_t weather_fingerprint(const weather_data_t *w)
         fp_add_u32(&h, (uint32_t)t10);
     }
     fp_add_u32(&h, (uint32_t)w->humidity);
-    fp_add_u32(&h, (uint32_t)(int)(w->pressure_hpa * 10.0f));
     fp_add_u32(&h, (uint32_t)(int)(w->wind_kmh * 10.0f));
-    fp_add_u32(&h, (uint32_t)w->wind_bearing);
     fp_add_u32(&h, (uint32_t)w->hourly_count);
     for (int i = 0; i < w->hourly_count && i < WEATHER_HOURLY_MAX; i++) {
         const weather_hourly_t *hh = &w->hourly[i];
@@ -290,7 +287,6 @@ static void apply_weather(const weather_data_t *w)
         return;
     }
     s_have_data = true;
-    s_fetching = false;
 
     uint32_t fp = weather_fingerprint(w);
     if (s_have_last_fp && fp == s_last_fp) {
@@ -393,7 +389,6 @@ static void start_mqtt_and_refresh(const char *pending_status)
     if (pending_status) {
         set_status_lbl(pending_status);
     }
-    s_fetching = true;
     err = ha_mqtt_request_refresh();
     if (err != ESP_OK) {
         /* Retained message may still arrive on subscribe; not fatal. */
@@ -402,7 +397,6 @@ static void start_mqtt_and_refresh(const char *pending_status)
         if (!s_have_data) {
             set_status_lbl("Waiting MQTT weather...");
         }
-        s_fetching = false;
     }
 }
 
@@ -425,7 +419,9 @@ void ui_weather_apply_settings(void)
     if (wifi_manager_is_connected()) {
         esp_err_t e = ha_mqtt_apply_settings();
         ESP_LOGI(TAG, "mqtt apply_settings: %s", esp_err_to_name(e));
-        start_mqtt_and_refresh(NULL);
+        if (ha_mqtt_is_connected()) {
+            start_mqtt_and_refresh(NULL);
+        }
     }
 }
 
@@ -704,7 +700,6 @@ static lv_obj_t *make_wx_seg(lv_obj_t *parent, bool grow)
 void ui_weather_create(lv_obj_t *parent)
 {
     s_root = parent;
-    s_fetching = false;
     s_have_data = false;
     s_mqtt_hooked = false;
     s_have_last_fp = false;
@@ -918,7 +913,6 @@ void ui_weather_create_chars(lv_obj_t *parent)
 
     char_set_src(s_fubuki_img, &fubuki_wx_unk, &s_fubuki_src);
     char_set_src(s_gura_img, &gura_rest, &s_gura_src);
-    chars_apply_rules();
     chars_set_clickable(char_debug_on());
 
     lv_obj_add_event_cb(parent, chars_spacer_size_cb, LV_EVENT_SIZE_CHANGED, NULL);
