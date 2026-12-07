@@ -11,7 +11,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lvgl.h"
-#include "ui_clock.h"
 #include "ui_lrt_schedule.h"
 #include "ui_topbar.h"
 #include "ui_weather.h"
@@ -69,13 +68,13 @@ static void refresh_status_ui(void)
         if (check_ntp_ready()) {
             if (!s_time_ready) {
                 s_time_ready = true;
-                ui_clock_set_time_ready(true);
-                ui_clock_set_status_unlocked("Asia/Shanghai (UTC+8)");
+                ui_topbar_set_time_ready(true);
+                ui_weather_set_status_unlocked("Asia/Shanghai (UTC+8)");
                 ESP_LOGI(TAG, "NTP time ready");
             }
             /* Leave status to weather panel after NTP is ready. */
         } else {
-            ui_clock_set_status_unlocked("WiFi OK - syncing time...");
+            ui_weather_set_status_unlocked("WiFi OK - syncing time...");
         }
 
         /* Start LRT fetch and MQTT weather/controls immediately once WiFi is up. */
@@ -92,17 +91,17 @@ static void refresh_status_ui(void)
         s_lrt_kicked = false;
         switch (state) {
         case WIFI_MGR_STATE_IDLE:
-            ui_clock_set_status_unlocked("No WiFi - tap icon to setup");
+            ui_weather_set_status_unlocked("No WiFi - tap icon to setup");
             break;
         case WIFI_MGR_STATE_CONNECTING:
         case WIFI_MGR_STATE_SCANNING:
-            ui_clock_set_status_unlocked("Connecting WiFi...");
+            ui_weather_set_status_unlocked("Connecting WiFi...");
             break;
         case WIFI_MGR_STATE_FAILED:
-            ui_clock_set_status_unlocked("WiFi failed - tap icon to setup");
+            ui_weather_set_status_unlocked("WiFi failed - tap icon to setup");
             break;
         case WIFI_MGR_STATE_CONNECTED:
-            ui_clock_set_status_unlocked("WiFi OK - syncing time...");
+            ui_weather_set_status_unlocked("WiFi OK - syncing time...");
             break;
         }
     }

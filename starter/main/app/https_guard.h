@@ -37,12 +37,6 @@ void https_guard_log_heap(const char *who);
 void https_guard_post_tls_settle(void);
 
 /**
- * True if internal DRAM largest free block is below the soft preference.
- * With EXTERNAL mbedtls most TLS is in PSRAM; soft warning != hard fail.
- */
-bool https_guard_internal_heap_tight(void);
-
-/**
  * Under the HTTPS lock: prefer soft internal room, else proceed when hard floor
  * is met and PSRAM is healthy (avoids endless wait when largest stuck ~7–8K).
  * @return true if TLS may start

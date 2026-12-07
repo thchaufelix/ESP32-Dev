@@ -30,9 +30,6 @@ typedef struct {
     uint32_t recolor; /* 0xRRGGBB */
 } wx_icon_style_t;
 
-/** Map HKO rhrread icon code to image + recolor. */
-wx_icon_style_t wx_icon_style_for_hko(int hko_icon);
-
 /**
  * Map Home Assistant weather entity state to image + recolor.
  * is_night: when true, cloudy and partlycloudy both use cloudy_night.

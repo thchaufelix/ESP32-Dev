@@ -15,7 +15,7 @@ Day-to-day work tracks branch **`Development`** (feature branches cut from `Deve
 
 ### Home screen (800×480)
 
-- **Top bar (40 px):** centered SNTP clock (`Asia/Shanghai`, UTC+8) + WiFi status icon (tap to open WiFi Settings) + Settings gear.
+- **Top bar (40 px):** left-aligned DRAM/PSRAM sysmon (`CPU: --%` intentionally disabled to avoid RGB bounce underrun), centered SNTP clock (`Asia/Shanghai`, UTC+8), WiFi status icon (tap to open WiFi Settings), and Settings gear.
 - **Split layout:** left **LRT timetable (40%)** / right **60%** divided vertically into **weather + HA control keys (45%)** on top and **animated character poses (55%)** below.
 - **LRT timetable (left 40%):** polls MTR Next Train API (`rt.data.gov.hk`) over HTTPS on a Settings interval (default **1 min**) inside a daily period window. Shows one platform at a time (tap platform header to cycle). Tap a **route / car number** to highlight that row across refreshes until cleared or the station changes.
 - **Station picker:** open from Settings (or the schedule station control). Stations grouped by district (**屯門** / **元朗** / **天水圍**), collapsible sections, up to **3 pinned** stations at the top. Default stop: **藍地** (`350`).
@@ -68,7 +68,7 @@ Home Assistant (Synology NAS Docker) publishes retained weather JSON, device sta
 - **No true deep-sleep touch wake** on this path: GT911 INT wiring / adapter constraints led to keeping WiFi/MQTT up and stopping only backlight + RGB PCLK/DMA.
 - **Flash / PSRAM clocks:** keep matched **80 MHz** Flash+PSRAM. **120 MHz + HPM** previously caused an all-white RGB panel — do not re-enable without device verification. See `starter/NOTES_display_flash.md`.
 - **RGB timing & DRAM:** PCLK is tuned to **12 MHz** with a **6-line** bounce buffer (`starter/components/waveshare_rgb_lcd_port.h`) and tear mode **DOUBLE_FULL** (persistent framebuffers in PSRAM). `SPIRAM_MALLOC_ALWAYSINTERNAL=0`, PSRAM mbedTLS/MQTT/cJSON buffers, and PSRAM LVGL task stack preserve internal DRAM for WiFi/RGB DMA. After changing flash/PSRAM clocks or tear mode: `idf.py fullclean` then rebuild.
-- **App flash headroom:** current `factory` partition in `starter/partitions.csv` is 4 MB (`0x400000`), with ~530 KB (~13%) free after embedding the 8 GIFs (~1.94 MB). The 16 MB chip still has ~11.9 MB unused if `factory` is enlarged or assets are moved to a separate partition.
+- **App flash headroom:** `factory` partition in `starter/partitions.csv` is **8 MB** (`0x800000`, expanded from 4 MB on the 16 MB chip), leaving generous headroom after embedding the 8 GIFs (~1.94 MB).
 - Idle power is **not** ultra-low (WiFi/MQTT remain connected by design).
 
 ## Prerequisites
@@ -122,10 +122,11 @@ First build downloads LVGL / `esp_lvgl_adapter` / GT911 / `mqtt` / `cjson` into 
 | `home/ha/dehumidifier/state` | HA → ESP | Retained `"ON"` / `"OFF"`, QoS 1 |
 | `home/ha/humidity` | HA → ESP | Retained bathroom RH% (numeric), QoS 1 |
 
-HA weather automation docs and package:
+HA weather & controls automation docs and packages:
 
 - `docs/ha/README-esp-weather-mqtt.md`
 - `docs/ha/esp_weather_mqtt.yaml`
+- `docs/ha/esp_controls_mqtt.yaml`
 
 ## What's in `starter/`
 

@@ -107,7 +107,7 @@ static void display_init(void)
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "ESP32-S3 Touch LCD 7 - WiFi OOM fix");
+    ESP_LOGI(TAG, "ESP32-S3 Touch LCD 7 Dashboard");
 
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
