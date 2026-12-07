@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "esp_lv_adapter.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "app_settings.h"
 #include "lrt_schedule.h"
@@ -48,6 +49,8 @@ static char s_hl_route[LRT_ROUTE_MAX];
 static int s_bound_station_id;
 static uint32_t s_fetch_gen;
 static bool s_refetch_pending;
+static TaskHandle_t s_fetch_task;
+static QueueHandle_t s_fetch_q;
 
 static void clear_route_highlight(void)
 {
@@ -566,34 +569,54 @@ static void fetch_done_ui(void *param)
     }
 }
 
-static void fetch_task(void *arg)
+static void fetch_worker_task(void *arg)
 {
-    fetch_result_t *res = (fetch_result_t *)arg;
-    if (res == NULL) {
-        ESP_LOGE(TAG, "missing result arg");
-        s_fetching = false;
-        if (esp_lv_adapter_lock(200) == ESP_OK) {
-            set_status("Out of memory");
-            esp_lv_adapter_unlock();
+    (void)arg;
+    for (;;) {
+        fetch_result_t *res = NULL;
+        if (xQueueReceive(s_fetch_q, &res, portMAX_DELAY) != pdTRUE || res == NULL) {
+            continue;
         }
-        vTaskDelete(NULL);
-        return;
-    }
 
-    res->err = lrt_schedule_fetch(res->station_id, &res->sched);
-    ESP_LOGI(TAG, "fetch done station=%d gen=%u err=%s count=%u",
-             res->station_id, (unsigned)res->gen,
-             esp_err_to_name(res->err), (unsigned)res->sched.count);
+        res->err = lrt_schedule_fetch(res->station_id, &res->sched);
+        ESP_LOGI(TAG, "fetch done station=%d gen=%u err=%s count=%u",
+                 res->station_id, (unsigned)res->gen,
+                 esp_err_to_name(res->err), (unsigned)res->sched.count);
 
-    if (esp_lv_adapter_lock(500) == ESP_OK) {
-        fetch_done_ui(res);
-        esp_lv_adapter_unlock();
-    } else {
-        ESP_LOGW(TAG, "LVGL lock timeout; drop result");
-        free(res);
-        s_fetching = false;
+        if (esp_lv_adapter_lock(500) == ESP_OK) {
+            fetch_done_ui(res);
+            esp_lv_adapter_unlock();
+        } else {
+            ESP_LOGW(TAG, "LVGL lock timeout; drop result");
+            free(res);
+            s_fetching = false;
+        }
     }
-    vTaskDelete(NULL);
+}
+
+static bool ensure_fetch_worker(void)
+{
+    if (s_fetch_q == NULL) {
+        s_fetch_q = xQueueCreate(1, sizeof(fetch_result_t *));
+        if (s_fetch_q == NULL) {
+            ESP_LOGE(TAG, "fetch queue create failed");
+            return false;
+        }
+    }
+    if (s_fetch_task == NULL) {
+        /* Persistent worker in PSRAM: never vTaskDelete(NULL) on static-caps task. */
+        BaseType_t ok = xTaskCreateWithCaps(fetch_worker_task, "lrt_fetch", 8192, NULL, 5,
+                                            &s_fetch_task, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (ok != pdPASS) {
+            ok = xTaskCreate(fetch_worker_task, "lrt_fetch", 6144, NULL, 5, &s_fetch_task);
+        }
+        if (ok != pdPASS) {
+            s_fetch_task = NULL;
+            ESP_LOGE(TAG, "fetch worker task create failed");
+            return false;
+        }
+    }
+    return true;
 }
 
 static void start_fetch(const char *pending_status)
@@ -603,6 +626,10 @@ static void start_fetch(const char *pending_status)
     }
     if (!wifi_manager_is_connected()) {
         set_status("WiFi not connected");
+        return;
+    }
+    if (!ensure_fetch_worker()) {
+        set_status("Task create failed");
         return;
     }
 
@@ -629,16 +656,10 @@ static void start_fetch(const char *pending_status)
         set_status(pending_status);
     }
 
-    /* Stack in PSRAM: 8KB internal stack was starving TLS (-0x008D / NO_MEM). */
-    BaseType_t ok = xTaskCreateWithCaps(fetch_task, "lrt_fetch", 8192, res, 5, NULL,
-                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (ok != pdPASS) {
-        ok = xTaskCreate(fetch_task, "lrt_fetch", 6144, res, 5, NULL);
-    }
-    if (ok != pdPASS) {
+    if (xQueueSend(s_fetch_q, &res, 0) != pdTRUE) {
         free(res);
         s_fetching = false;
-        set_status("Task create failed");
+        set_status("Fetch busy");
     }
 }
 
