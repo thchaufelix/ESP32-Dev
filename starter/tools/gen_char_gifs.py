@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Crop motion_set GIFs 640x360 -> 244x240 and emit LVGL-embeddable files.
+"""Crop motion_set GIFs 640x360 -> 200x200 and emit LVGL-embeddable files.
 
 Center-crop 16:9 to the 244:240 canvas, edge-flood near-navy paper to exact
 panel #0e0e18, subsample to ~10 frames, 64-color shared palette. Originals
@@ -17,8 +17,8 @@ from PIL import Image, ImageSequence
 
 BG = (0x0E, 0x0E, 0x18)
 BG_THR = 18
-OUT_W = 244
-OUT_H = 240
+OUT_W = 200
+OUT_H = 200
 TARGET_FRAMES = 10
 PALETTE_COLORS = 64
 FRAME_MS = 300
@@ -179,7 +179,7 @@ def write_wrappers(entries: list[tuple[str, int]]) -> None:
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
-    for old in list(OUT_DIR.glob("*.bin")) + list(OUT_DIR.glob("*_244x240.gif")):
+    for old in list(OUT_DIR.glob("*.bin")) + list(OUT_DIR.glob("*.gif")):
         old.unlink()
         print(f"removed stale {old.name}")
 

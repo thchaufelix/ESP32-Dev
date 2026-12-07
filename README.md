@@ -21,7 +21,7 @@ Day-to-day work tracks branch **`Development`** (feature branches cut from `Deve
 - **Station picker:** open from Settings (or the schedule station control). Stations grouped by district (**屯門** / **元朗** / **天水圍**), collapsible sections, up to **3 pinned** stations at the top. Default stop: **藍地** (`350`).
 - **Weather (right top):** compact single-row view (`place | current temp + icon + condition | 2h hourly forecast | humidity + wind + status + updated time`). Pushed from Home Assistant over MQTT (retained JSON). Tap the place name to request an HA refresh. Cadence is owned by HA (typically ~15 min), not by a local poll timer.
 - **HA control keys (right middle):** single row of 4 toggle buttons — **Shapes**, **IML**, **兩燈** (group), and **抽濕** (also displays live bathroom RH% when ON). Publishes MQTT `TOGGLE` commands and tracks retained `ON`/`OFF` states; flashes amber if no HA confirmation arrives within 2 s.
-- **Animated character poses (right bottom):** side-by-side **244×240 RGB565 GIFs** embedded in Flash (8 GIFs, ~1.94 MB total):
+- **Animated character poses (right bottom):** side-by-side **200×200 RGB565 GIFs** embedded in Flash (8 GIFs, ~1.40 MB total):
   - **Fubuki** reacts to HA weather state (`sunny`, `clear-night`, rain/storm, cloudy/fog, unknown)
   - **Gura** reacts to HA device state (`dehum` when dehumidifier is ON, `relax` when lights are ON, `rest` when all OFF)
   - Optional **Char debug** mode in Settings allows tapping either character to cycle poses manually.
@@ -68,7 +68,7 @@ Home Assistant (Synology NAS Docker) publishes retained weather JSON, device sta
 - **No true deep-sleep touch wake** on this path: GT911 INT wiring / adapter constraints led to keeping WiFi/MQTT up and stopping only backlight + RGB PCLK/DMA.
 - **Flash / PSRAM clocks:** keep matched **80 MHz** Flash+PSRAM. **120 MHz + HPM** previously caused an all-white RGB panel — do not re-enable without device verification. See `starter/NOTES_display_flash.md`.
 - **RGB timing & DRAM:** PCLK is tuned to **12 MHz** with a **6-line** bounce buffer (`starter/components/waveshare_rgb_lcd_port.h`) and tear mode **DOUBLE_FULL** (persistent framebuffers in PSRAM). `SPIRAM_MALLOC_ALWAYSINTERNAL=0`, PSRAM mbedTLS/MQTT/cJSON buffers, and PSRAM LVGL task stack preserve internal DRAM for WiFi/RGB DMA. After changing flash/PSRAM clocks or tear mode: `idf.py fullclean` then rebuild.
-- **App flash headroom:** `factory` partition in `starter/partitions.csv` is **8 MB** (`0x800000`, expanded from 4 MB on the 16 MB chip), leaving generous headroom after embedding the 8 GIFs (~1.94 MB).
+- **App flash headroom:** `factory` partition in `starter/partitions.csv` is **8 MB** (`0x800000`, expanded from 4 MB on the 16 MB chip), leaving generous headroom after embedding the 8 GIFs (~1.40 MB).
 - Idle power is **not** ultra-low (WiFi/MQTT remain connected by design).
 
 ## Prerequisites
@@ -140,7 +140,7 @@ HA weather & controls automation docs and packages:
 | `main/app/weather/` | Weather model / HA JSON parser for UI |
 | `main/app/settings/` | NVS settings (MQTT, LRT schedule/pins, idle, char_debug) |
 | `main/app/wifi/` | STA manager |
-| `main/assets/chars/` | 8 embedded 244×240 Fubuki/Gura GIFs + descriptor table |
+| `main/assets/chars/` | 8 embedded 200×200 Fubuki/Gura GIFs + descriptor table |
 | `components/waveshare_rgb_lcd_port.*` | RGB LCD (persistent PSRAM FBs) + CH422G backlight + GT911 |
 | `tools/patch_esp_lvgl_adapter.py` | Re-applied adapter INTERNAL/PSRAM fixes |
 | `tools/gen_*.py` | Asset conversion / GIF generation scripts |

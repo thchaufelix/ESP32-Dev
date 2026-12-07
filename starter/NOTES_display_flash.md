@@ -84,14 +84,14 @@ Board is ESP32-S3N16R8: **16 MB flash**, **8 MB oct PSRAM**. Keep Flash+PSRAM **
 | | |
 |---|---|
 | Factory partition | `0x800000` (8.00 MB) at `0x10000` (`partitions.csv`) |
-| App binary | `0x37c260` (~3.48 MB) |
-| Free in factory | `0x483da0` (~4.52 MB, **56%**) |
-| Eight char GIFs | ~1.94 MB (`main/assets/chars/*_244x240.gif`) |
+| App binary | `0x2f1d50` (~2.94 MB) |
+| Free in factory | `0x50e2b0` (~5.06 MB, **63%**) |
+| Eight char GIFs | ~1.40 MB (`main/assets/chars/*_200x200.gif`) |
 | Bootloader | `0x5820`; slot **31%** free |
 
-With `factory` enlarged to 8 MB, there is ~4.52 MB of free app flash headroom. Still avoid embedding uncompressed 640×360 source GIFs into the app.
+With `factory` enlarged to 8 MB, there is ~5.06 MB of free app flash headroom. Still avoid embedding uncompressed 640×360 source GIFs into the app.
 
-`idf.py size` image: Flash Data **2,401,632** (mostly `.rodata` / GIFs), Flash Code **1,030,340**. Total image **3,654,118** bytes.
+`idf.py size` image: Flash Data **1,835,232** (mostly `.rodata` / GIFs), Flash Code **1,030,204**. Total image **3,087,582** bytes.
 
 ### Chip flash (headroom)
 
@@ -114,7 +114,7 @@ Most `malloc` goes to PSRAM (`SPIRAM_MALLOC_ALWAYSINTERNAL=0`). The ~99 KB DIRAM
 
 Plenty. Typical live users:
 
-- Two GIF RGB565 canvases: `2 × 244 × 240 × 2` ≈ **234 KB**
+- Two GIF RGB565 canvases: `2 × 200 × 200 × 2` ≈ **156 KB**
 - RGB 800×480 framebuffer ≈ **768 KB** (DOUBLE_FULL, in PSRAM)
 - LVGL widgets / MQTT buffers
 
