@@ -84,17 +84,6 @@ void https_guard_post_tls_settle(void)
     vTaskDelay(pdMS_TO_TICKS(HTTPS_SETTLE_MS));
 }
 
-bool https_guard_internal_heap_tight(void)
-{
-    size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (largest < HTTPS_MIN_INTERNAL_SOFT) {
-        ESP_LOGW(TAG, "internal largest block %u < soft %u",
-                 (unsigned)largest, (unsigned)HTTPS_MIN_INTERNAL_SOFT);
-        return true;
-    }
-    return false;
-}
-
 bool https_guard_wait_internal_room(int timeout_ms)
 {
     int waited = 0;

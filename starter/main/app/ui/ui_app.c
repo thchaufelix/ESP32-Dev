@@ -11,7 +11,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lvgl.h"
-#include "ui_clock.h"
 #include "ui_lrt_schedule.h"
 #include "ui_topbar.h"
 #include "ui_weather.h"
@@ -33,14 +32,6 @@ static bool s_weather_kicked;
 static bool s_lrt_kicked;
 
 #define TOPBAR_H 40
-/** Delay between first LRT and weather HTTPS so TLS/heap are not contended. */
-#define FIRST_FETCH_STAGGER_MS  6000
-
-static void weather_kick_timer_cb(lv_timer_t *timer)
-{
-    (void)timer;
-    ui_weather_request_refresh();
-}
 
 static void ensure_ntp(void)
 {
@@ -77,41 +68,40 @@ static void refresh_status_ui(void)
         if (check_ntp_ready()) {
             if (!s_time_ready) {
                 s_time_ready = true;
-                ui_clock_set_time_ready(true);
-                ui_clock_set_status_unlocked("Asia/Shanghai (UTC+8)");
+                ui_topbar_set_time_ready(true);
+                ui_weather_set_status_unlocked("Asia/Shanghai (UTC+8)");
                 ESP_LOGI(TAG, "NTP time ready");
             }
             /* Leave status to weather panel after NTP is ready. */
         } else {
-            ui_clock_set_status_unlocked("WiFi OK - syncing time...");
+            ui_weather_set_status_unlocked("WiFi OK - syncing time...");
         }
 
-        /* Sequential first fetch: LRT now, weather after stagger (HTTPS guard also serializes). */
+        /* Start LRT fetch and MQTT weather/controls immediately once WiFi is up. */
         if (!s_lrt_kicked) {
             s_lrt_kicked = true;
             ui_lrt_schedule_request_refresh();
         }
         if (!s_weather_kicked) {
             s_weather_kicked = true;
-            lv_timer_t *t_wx = lv_timer_create(weather_kick_timer_cb, FIRST_FETCH_STAGGER_MS, NULL);
-            lv_timer_set_repeat_count(t_wx, 1);
+            ui_weather_request_refresh();
         }
     } else {
         s_weather_kicked = false;
         s_lrt_kicked = false;
         switch (state) {
         case WIFI_MGR_STATE_IDLE:
-            ui_clock_set_status_unlocked("No WiFi - tap icon to setup");
+            ui_weather_set_status_unlocked("No WiFi - tap icon to setup");
             break;
         case WIFI_MGR_STATE_CONNECTING:
         case WIFI_MGR_STATE_SCANNING:
-            ui_clock_set_status_unlocked("Connecting WiFi...");
+            ui_weather_set_status_unlocked("Connecting WiFi...");
             break;
         case WIFI_MGR_STATE_FAILED:
-            ui_clock_set_status_unlocked("WiFi failed - tap icon to setup");
+            ui_weather_set_status_unlocked("WiFi failed - tap icon to setup");
             break;
         case WIFI_MGR_STATE_CONNECTED:
-            ui_clock_set_status_unlocked("WiFi OK - syncing time...");
+            ui_weather_set_status_unlocked("WiFi OK - syncing time...");
             break;
         }
     }

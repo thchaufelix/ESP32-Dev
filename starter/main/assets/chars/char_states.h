@@ -6,8 +6,8 @@
 extern "C" {
 #endif
 
-#define CHAR_FRAME_W 244
-#define CHAR_FRAME_H 240
+#define CHAR_FRAME_W 200
+#define CHAR_FRAME_H 200
 
 extern const lv_image_dsc_t fubuki_wx_day;
 extern const lv_image_dsc_t fubuki_wx_night;

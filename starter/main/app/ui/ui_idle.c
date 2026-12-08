@@ -25,11 +25,12 @@ typedef enum {
 } idle_cmd_t;
 
 static lv_timer_t *s_check_timer;
-static uint32_t s_last_activity_ms;
+static volatile uint32_t s_last_activity_ms;
 static volatile bool s_dimmed;
 static volatile bool s_wake_req;
+static volatile bool s_wake_fetch_now;
 static bool s_indev_hooked;
-static bool s_rgb_off;
+static volatile bool s_rgb_off;
 static bool s_bound;
 
 static esp_lcd_panel_handle_t *s_panel_slot;
@@ -158,16 +159,27 @@ static esp_err_t rgb_start(void)
     return ESP_OK;
 }
 
-static void finish_wake(bool fetch_now)
+static bool finish_wake(bool fetch_now)
 {
     note_activity();
-    s_wake_req = false;
 
-    esp_err_t err = waveshare_rgb_lcd_backlight_on();
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "backlight_on failed: %s", esp_err_to_name(err));
-        return;
+    esp_err_t err = ESP_FAIL;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        err = waveshare_rgb_lcd_backlight_on();
+        if (err == ESP_OK) {
+            break;
+        }
+        ESP_LOGW(TAG, "backlight_on failed (%d/3): %s", attempt + 1, esp_err_to_name(err));
+        if (attempt < 2) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
     }
+    if (err != ESP_OK) {
+        return false;
+    }
+
+    s_wake_req = false;
+    s_wake_fetch_now = false;
     s_dimmed = false;
 
     if (esp_lv_adapter_lock(2000) == ESP_OK) {
@@ -182,6 +194,7 @@ static void finish_wake(bool fetch_now)
     }
     ESP_LOGI(TAG, "wake: backlight on + LRT resumed%s",
              fetch_now ? " + immediate fetch" : "");
+    return true;
 }
 
 static bool drain_wake_cmds(void)
@@ -201,26 +214,37 @@ static bool drain_wake_cmds(void)
 
 static bool try_rgb_wake(bool fetch_now, bool wait_release)
 {
-    if (wait_release) {
+    if (wait_release && s_rgb_off) {
         wait_touch_release();
     }
     if (s_rgb_off && rgb_start() != ESP_OK) {
         ESP_LOGE(TAG, "wake RGB restore failed; stay dark");
         return false;
     }
-    finish_wake(fetch_now);
+    if (!finish_wake(fetch_now)) {
+        s_wake_req = true;
+        if (fetch_now) {
+            s_wake_fetch_now = true;
+        }
+        return false;
+    }
     return !s_dimmed;
 }
 
 static void poll_until_awake(void)
 {
-    while (s_dimmed && s_rgb_off) {
-        if (touch_pressed() || s_wake_req) {
-            bool from_touch = touch_pressed();
-            if (!try_rgb_wake(true, from_touch)) {
+    while (s_dimmed) {
+        bool touched = s_rgb_off && touch_pressed();
+        if (touched || s_wake_req) {
+            bool fetch_now = touched || s_wake_fetch_now;
+            if (!try_rgb_wake(fetch_now, touched)) {
                 vTaskDelay(pdMS_TO_TICKS(200));
             }
             continue;
+        }
+
+        if (!s_rgb_off) {
+            break;
         }
 
         idle_cmd_t extra;
@@ -228,7 +252,7 @@ static void poll_until_awake(void)
             continue;
         }
         if (extra == IDLE_CMD_WAKE || s_wake_req) {
-            if (!try_rgb_wake(false, false)) {
+            if (!try_rgb_wake(s_wake_fetch_now, false)) {
                 vTaskDelay(pdMS_TO_TICKS(200));
             }
         }
@@ -250,9 +274,11 @@ static void idle_worker(void *arg)
                 continue;
             }
             if (s_rgb_off) {
+                s_wake_req = true;
                 poll_until_awake();
-            } else {
-                finish_wake(true);
+            } else if (!finish_wake(s_wake_fetch_now)) {
+                s_wake_req = true;
+                poll_until_awake();
             }
             continue;
         }
@@ -263,7 +289,10 @@ static void idle_worker(void *arg)
 
         if (drain_wake_cmds()) {
             /* Cancelled before RGB teardown. */
-            finish_wake(true);
+            if (!finish_wake(s_wake_fetch_now)) {
+                s_wake_req = true;
+                poll_until_awake();
+            }
             continue;
         }
 
@@ -306,6 +335,7 @@ static void enter_idle(void)
         return;
     }
     s_wake_req = false;
+    s_wake_fetch_now = false;
     s_dimmed = true;
     ui_weather_chars_set_anim(false);
     ui_lrt_schedule_set_fetch_paused(true);
@@ -320,13 +350,15 @@ static void enter_idle(void)
 
 static void request_wake_from_ui(bool fetch_hint)
 {
-    (void)fetch_hint;
     note_activity();
     if (!s_dimmed) {
         return;
     }
     /* After ENTER is queued, worker owns backlight / RGB restore so we do not
      * race sleep_prepare / panel_del. */
+    if (fetch_hint) {
+        s_wake_fetch_now = true;
+    }
     s_wake_req = true;
     queue_cmd(IDLE_CMD_WAKE);
 }
@@ -411,6 +443,7 @@ esp_err_t ui_idle_init(void)
 {
     s_dimmed = false;
     s_wake_req = false;
+    s_wake_fetch_now = false;
     s_rgb_off = false;
     s_indev_hooked = false;
     note_activity();

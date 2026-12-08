@@ -75,37 +75,38 @@ Then UI ready + WiFi OK but clock/weather/LRT frozen.
 - Patch adapter: bridge `heap_caps_calloc(..., MALLOC_CAP_INTERNAL)`; partial buf honors `use_psram`
 - `tools/patch_esp_lvgl_adapter.py` re-applied from `main/CMakeLists.txt`
 
-## Current resource budget (2026-12-02, commit `3761443`)
+## Current resource budget (2026-12-07, `fix/inspect-hardening-cleanup`)
 
-Board is ESP32-S3N16R8: **16 MB flash**, **8 MB oct PSRAM**. Keep Flash+PSRAM **80 MHz**. Re-measure with `idf.py size` in `starter/` after sourcing the EIM profile.
+Board is ESP32-S3N16R8: **16 MB flash**, **8 MB oct PSRAM**. Keep Flash+PSRAM **80 MHz** (`CONFIG_SPI_FLASH_HPM_DIS=y`). Re-measure with `idf.py size` in `starter/` after sourcing the EIM profile.
 
-### App flash (tight)
+### App flash (8 MB factory)
 
 | | |
 |---|---|
-| Factory partition | `0x400000` (4.00 MB) at `0x10000` (`partitions.csv`) |
-| App binary | `0x37b810` (~3.48 MB) |
-| Free in factory | `0x847f0` (~530 KB, **13%**) |
-| Eight char GIFs | ~1.94 MB (`main/assets/chars/*_244x240.gif`) |
+| Factory partition | `0x800000` (8.00 MB) at `0x10000` (`partitions.csv`) |
+| App binary | `0x2f1d50` (~2.94 MB) |
+| Free in factory | `0x50e2b0` (~5.06 MB, **63%**) |
+| Eight char GIFs | ~1.40 MB (`main/assets/chars/*_200x200.gif`) |
 | Bootloader | `0x5820`; slot **31%** free |
 
-One more ~250 KB GIF still fits this partition. Two of that size is tight. Growing assets beyond ~0.5 MB: enlarge `factory` in `partitions.csv` (chip has unused flash, see below). Do not add uncompressed 640×360 source GIFs to the app.
+With `factory` enlarged to 8 MB, there is ~5.06 MB of free app flash headroom. Still avoid embedding uncompressed 640×360 source GIFs into the app.
 
-`idf.py size` image: Flash Data **2,401,232** (mostly `.rodata` / GIFs), Flash Code **1,028,112**. Total image **3,651,486** bytes.
+`idf.py size` image: Flash Data **1,835,232** (mostly `.rodata` / GIFs), Flash Code **1,030,204**. Total image **3,087,582** bytes.
 
 ### Chip flash (headroom)
 
-16 MB chip. Factory ends at `0x410000`. About **11.9 MB** after that is unused by the partition table (`nvs` + `phy_init` + `factory` only). Extra pose data belongs in a bigger factory (or a new assets partition), not a new board.
+16 MB chip. Factory (`0x800000`) ends at `0x810000`. About **7.94 MB** after that remains unused by the partition table (`nvs` + `phy_init` + `factory` only).
 
 ### Internal RAM (DIRAM)
 
 | | Used | Remain | Total |
 |---|---:|---:|---:|
-| DIRAM | 242,714 (71%) | **99,046** | 341,760 |
-| `.text` | 198,227 | | |
-| `.data` | 22,851 | | |
-| `.bss` | 20,608 | | |
-| RTC SLOW / FAST | ~60 B | ~8 KB each | 8,192 each |
+| DIRAM | 242,766 (71.03%) | **98,994** | 341,760 |
+| `.text` | 198,215 | | |
+| `.data` | 22,867 | | |
+| `.bss` | 20,656 | | |
+| `.vectors` | 1,028 | | |
+| RTC SLOW / FAST | 36 B / 24 B | 8,156 / 8,168 B | 8,192 each |
 
 Most `malloc` goes to PSRAM (`SPIRAM_MALLOC_ALWAYSINTERNAL=0`). The ~99 KB DIRAM remainder is for DMA / Wi‑Fi / stacks that must stay internal. `RESERVE_INTERNAL` is 20,480.
 
@@ -113,7 +114,7 @@ Most `malloc` goes to PSRAM (`SPIRAM_MALLOC_ALWAYSINTERNAL=0`). The ~99 KB DIRAM
 
 Plenty. Typical live users:
 
-- Two GIF RGB565 canvases: `2 × 244 × 240 × 2` ≈ **234 KB**
+- Two GIF RGB565 canvases: `2 × 200 × 200 × 2` ≈ **156 KB**
 - RGB 800×480 framebuffer ≈ **768 KB** (DOUBLE_FULL, in PSRAM)
 - LVGL widgets / MQTT buffers
 

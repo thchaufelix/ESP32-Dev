@@ -134,6 +134,10 @@ static lv_obj_t *add_spinner_row(lv_obj_t *parent, const char *label, int *value
     lv_obj_set_style_pad_column(ctrl, 6, 0);
     lv_obj_clear_flag(ctrl, LV_OBJ_FLAG_SCROLLABLE);
 
+    if (s_spinner_count >= (int)(sizeof(s_spinners) / sizeof(s_spinners[0]))) {
+        ESP_LOGE(TAG, "spinner limit reached (%d)", s_spinner_count);
+        return row;
+    }
     spinner_ctx_t *ctx = &s_spinners[s_spinner_count++];
     ctx->value = value;
     ctx->lo = lo;
@@ -552,7 +556,7 @@ void ui_settings_hide(void)
         return;
     }
     hide_keyboard();
-    lv_obj_del(s_page);
+    lv_obj_t *page = s_page;
     s_page = NULL;
     s_status = NULL;
     s_mqtt_host_ta = NULL;
@@ -563,6 +567,8 @@ void ui_settings_hide(void)
     s_built = false;
     s_spinner_count = 0;
     memset(s_spinners, 0, sizeof(s_spinners));
+    lv_obj_add_flag(page, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_delete_async(page);
 }
 
 bool ui_settings_is_visible(void)

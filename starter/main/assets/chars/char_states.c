@@ -2,14 +2,14 @@
 
 #include <stdint.h>
 
-extern const uint8_t fubuki_wx_day_244x240_gif_start[] asm("_binary_fubuki_wx_day_244x240_gif_start");
-extern const uint8_t fubuki_wx_night_244x240_gif_start[] asm("_binary_fubuki_wx_night_244x240_gif_start");
-extern const uint8_t fubuki_wx_rain_244x240_gif_start[] asm("_binary_fubuki_wx_rain_244x240_gif_start");
-extern const uint8_t fubuki_wx_cloud_244x240_gif_start[] asm("_binary_fubuki_wx_cloud_244x240_gif_start");
-extern const uint8_t fubuki_wx_unk_244x240_gif_start[] asm("_binary_fubuki_wx_unk_244x240_gif_start");
-extern const uint8_t gura_dehum_244x240_gif_start[] asm("_binary_gura_dehum_244x240_gif_start");
-extern const uint8_t gura_relax_244x240_gif_start[] asm("_binary_gura_relax_244x240_gif_start");
-extern const uint8_t gura_rest_244x240_gif_start[] asm("_binary_gura_rest_244x240_gif_start");
+extern const uint8_t fubuki_wx_day_200x200_gif_start[] asm("_binary_fubuki_wx_day_200x200_gif_start");
+extern const uint8_t fubuki_wx_night_200x200_gif_start[] asm("_binary_fubuki_wx_night_200x200_gif_start");
+extern const uint8_t fubuki_wx_rain_200x200_gif_start[] asm("_binary_fubuki_wx_rain_200x200_gif_start");
+extern const uint8_t fubuki_wx_cloud_200x200_gif_start[] asm("_binary_fubuki_wx_cloud_200x200_gif_start");
+extern const uint8_t fubuki_wx_unk_200x200_gif_start[] asm("_binary_fubuki_wx_unk_200x200_gif_start");
+extern const uint8_t gura_dehum_200x200_gif_start[] asm("_binary_gura_dehum_200x200_gif_start");
+extern const uint8_t gura_relax_200x200_gif_start[] asm("_binary_gura_relax_200x200_gif_start");
+extern const uint8_t gura_rest_200x200_gif_start[] asm("_binary_gura_rest_200x200_gif_start");
 
 const lv_image_dsc_t fubuki_wx_day = {
     .header.magic = LV_IMAGE_HEADER_MAGIC,
@@ -18,8 +18,8 @@ const lv_image_dsc_t fubuki_wx_day = {
     .header.w = CHAR_FRAME_W,
     .header.h = CHAR_FRAME_H,
     .header.stride = 0,
-    .data_size = 268593,
-    .data = fubuki_wx_day_244x240_gif_start,
+    .data_size = 190746,
+    .data = fubuki_wx_day_200x200_gif_start,
 };
 
 const lv_image_dsc_t fubuki_wx_night = {
@@ -29,8 +29,8 @@ const lv_image_dsc_t fubuki_wx_night = {
     .header.w = CHAR_FRAME_W,
     .header.h = CHAR_FRAME_H,
     .header.stride = 0,
-    .data_size = 282989,
-    .data = fubuki_wx_night_244x240_gif_start,
+    .data_size = 203770,
+    .data = fubuki_wx_night_200x200_gif_start,
 };
 
 const lv_image_dsc_t fubuki_wx_rain = {
@@ -40,8 +40,8 @@ const lv_image_dsc_t fubuki_wx_rain = {
     .header.w = CHAR_FRAME_W,
     .header.h = CHAR_FRAME_H,
     .header.stride = 0,
-    .data_size = 264719,
-    .data = fubuki_wx_rain_244x240_gif_start,
+    .data_size = 192305,
+    .data = fubuki_wx_rain_200x200_gif_start,
 };
 
 const lv_image_dsc_t fubuki_wx_cloud = {
@@ -51,8 +51,8 @@ const lv_image_dsc_t fubuki_wx_cloud = {
     .header.w = CHAR_FRAME_W,
     .header.h = CHAR_FRAME_H,
     .header.stride = 0,
-    .data_size = 262131,
-    .data = fubuki_wx_cloud_244x240_gif_start,
+    .data_size = 189060,
+    .data = fubuki_wx_cloud_200x200_gif_start,
 };
 
 const lv_image_dsc_t fubuki_wx_unk = {
@@ -62,8 +62,8 @@ const lv_image_dsc_t fubuki_wx_unk = {
     .header.w = CHAR_FRAME_W,
     .header.h = CHAR_FRAME_H,
     .header.stride = 0,
-    .data_size = 244529,
-    .data = fubuki_wx_unk_244x240_gif_start,
+    .data_size = 179320,
+    .data = fubuki_wx_unk_200x200_gif_start,
 };
 
 const lv_image_dsc_t gura_dehum = {
@@ -73,8 +73,8 @@ const lv_image_dsc_t gura_dehum = {
     .header.w = CHAR_FRAME_W,
     .header.h = CHAR_FRAME_H,
     .header.stride = 0,
-    .data_size = 207470,
-    .data = gura_dehum_244x240_gif_start,
+    .data_size = 147174,
+    .data = gura_dehum_200x200_gif_start,
 };
 
 const lv_image_dsc_t gura_relax = {
@@ -84,8 +84,8 @@ const lv_image_dsc_t gura_relax = {
     .header.w = CHAR_FRAME_W,
     .header.h = CHAR_FRAME_H,
     .header.stride = 0,
-    .data_size = 260208,
-    .data = gura_relax_244x240_gif_start,
+    .data_size = 191258,
+    .data = gura_relax_200x200_gif_start,
 };
 
 const lv_image_dsc_t gura_rest = {
@@ -95,6 +95,6 @@ const lv_image_dsc_t gura_rest = {
     .header.w = CHAR_FRAME_W,
     .header.h = CHAR_FRAME_H,
     .header.stride = 0,
-    .data_size = 245748,
-    .data = gura_rest_244x240_gif_start,
+    .data_size = 176278,
+    .data = gura_rest_200x200_gif_start,
 };

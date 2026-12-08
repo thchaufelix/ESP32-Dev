@@ -65,6 +65,9 @@ esp_err_t app_settings_init(void);
 /** Current settings (always valid after init). */
 const app_settings_t *app_settings_get(void);
 
+/** Thread-safe snapshot copy of current settings. */
+void app_settings_copy(app_settings_t *out);
+
 /** Validate, clamp, persist to NVS, update in-memory copy. */
 esp_err_t app_settings_save(const app_settings_t *in);
 

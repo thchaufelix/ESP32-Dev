@@ -31,16 +31,13 @@ static const char *TAG = "wifi_mgr";
 #define NVS_KEY_PASS     "pass"
 #define WIFI_MAX_RETRY   8
 
-#ifndef WIFI_MGR_ENABLE_SCAN
-#define WIFI_MGR_ENABLE_SCAN 0
-#endif
-
 static EventGroupHandle_t s_event_group;
 static int s_retry_num;
 static volatile wifi_mgr_state_t s_state = WIFI_MGR_STATE_IDLE;
 static char s_current_ssid[WIFI_MGR_SSID_MAX + 1];
 static volatile int8_t s_last_rssi = -127;
 static volatile bool s_status_dirty;
+static volatile bool s_reconnect_pending;
 
 static wifi_mgr_status_cb_t s_status_cb;
 static void *s_status_user;
@@ -48,14 +45,6 @@ static void *s_status_user;
 static bool s_driver_inited;
 static bool s_sta_started;
 static esp_netif_t *s_sta_netif;
-
-#if WIFI_MGR_ENABLE_SCAN
-static wifi_mgr_scan_cb_t s_scan_cb;
-static void *s_scan_user;
-static bool s_scan_in_progress;
-static wifi_ap_info_t s_scan_aps[WIFI_MGR_SCAN_MAX_APS];
-static wifi_ap_record_t s_scan_records[WIFI_MGR_SCAN_MAX_APS];
-#endif
 
 static void log_heap(const char *where)
 {
@@ -180,26 +169,25 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     (void)arg;
 
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-#if WIFI_MGR_ENABLE_SCAN
-        if (s_scan_in_progress) {
-            return;
-        }
-#endif
         if (s_current_ssid[0] != '\0' && s_sta_started) {
             notify_status(WIFI_MGR_STATE_CONNECTING);
             esp_wifi_connect();
+        } else {
+            notify_status(WIFI_MGR_STATE_IDLE);
         }
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         wifi_event_sta_disconnected_t *disc = event_data;
         ESP_LOGW(TAG, "disconnected reason=%d", disc ? disc->reason : -1);
         s_last_rssi = -127;
 
-#if WIFI_MGR_ENABLE_SCAN
-        if (s_scan_in_progress) {
+        if (!s_sta_started) {
             return;
         }
-#endif
-        if (!s_sta_started) {
+        if (s_reconnect_pending) {
+            s_reconnect_pending = false;
+            s_retry_num = 0;
+            notify_status(WIFI_MGR_STATE_CONNECTING);
+            esp_wifi_connect();
             return;
         }
 
@@ -214,52 +202,6 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                 xEventGroupSetBits(s_event_group, BIT1);
             }
         }
-#if WIFI_MGR_ENABLE_SCAN
-    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_SCAN_DONE) {
-        uint16_t ap_num = 0;
-        esp_wifi_scan_get_ap_num(&ap_num);
-        if (ap_num > WIFI_MGR_SCAN_MAX_APS) {
-            ap_num = WIFI_MGR_SCAN_MAX_APS;
-        }
-
-        memset(s_scan_records, 0, sizeof(s_scan_records));
-        uint16_t got = ap_num;
-        esp_err_t err = esp_wifi_scan_get_ap_records(&got, s_scan_records);
-        size_t count = 0;
-        if (err == ESP_OK) {
-            for (uint16_t i = 0; i < got; i++) {
-                if (s_scan_records[i].ssid[0] == '\0') {
-                    continue;
-                }
-                strncpy(s_scan_aps[count].ssid, (const char *)s_scan_records[i].ssid,
-                        WIFI_MGR_SSID_MAX);
-                s_scan_aps[count].ssid[WIFI_MGR_SSID_MAX] = '\0';
-                s_scan_aps[count].rssi = s_scan_records[i].rssi;
-                s_scan_aps[count].authmode = s_scan_records[i].authmode;
-                count++;
-            }
-        }
-
-        s_scan_in_progress = false;
-        wifi_mgr_scan_cb_t cb = s_scan_cb;
-        void *user = s_scan_user;
-        s_scan_cb = NULL;
-        s_scan_user = NULL;
-
-        if (wifi_manager_is_connected()) {
-            notify_status(WIFI_MGR_STATE_CONNECTED);
-        } else if (s_current_ssid[0] != '\0') {
-            notify_status(WIFI_MGR_STATE_CONNECTING);
-            s_retry_num = 0;
-            esp_wifi_connect();
-        } else {
-            notify_status(WIFI_MGR_STATE_IDLE);
-        }
-
-        if (cb) {
-            cb(s_scan_aps, count, user);
-        }
-#endif
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *event = event_data;
         ESP_LOGI(TAG, "got ip: " IPSTR, IP2STR(&event->ip_info.ip));
@@ -368,25 +310,15 @@ esp_err_t wifi_manager_start(void)
 
     log_heap("before wifi start");
 
+    s_retry_num = 0;
+    s_reconnect_pending = false;
+    s_sta_started = true;
     err = esp_wifi_start();
     if (err != ESP_OK) {
+        s_sta_started = false;
         ESP_LOGE(TAG, "esp_wifi_start: %s", esp_err_to_name(err));
         log_heap("after failed esp_wifi_start");
         return err;
-    }
-
-    s_sta_started = true;
-    vTaskDelay(pdMS_TO_TICKS(200));
-
-    if (s_current_ssid[0] != '\0') {
-        s_retry_num = 0;
-        notify_status(WIFI_MGR_STATE_CONNECTING);
-        err = esp_wifi_connect();
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "esp_wifi_connect: %s", esp_err_to_name(err));
-        }
-    } else {
-        notify_status(WIFI_MGR_STATE_IDLE);
     }
 
     log_heap("after wifi start");
@@ -453,23 +385,34 @@ void wifi_manager_set_status_cb(wifi_mgr_status_cb_t cb, void *user)
 
 esp_err_t wifi_manager_connect(const char *ssid, const char *password)
 {
-#if WIFI_MGR_ENABLE_SCAN
-    if (s_scan_in_progress) {
-        return ESP_ERR_INVALID_STATE;
-    }
-#endif
-    esp_err_t err = wifi_manager_start();
+    esp_err_t err = wifi_manager_early_init();
     if (err != ESP_OK) {
         return err;
     }
+    if (!s_sta_started) {
+        err = apply_sta_config(ssid, password);
+        if (err != ESP_OK) {
+            return err;
+        }
+        return wifi_manager_start();
+    }
+
+    bool was_active = (s_state == WIFI_MGR_STATE_CONNECTED ||
+                       s_state == WIFI_MGR_STATE_CONNECTING);
     err = apply_sta_config(ssid, password);
     if (err != ESP_OK) {
         return err;
     }
     s_retry_num = 0;
     notify_status(WIFI_MGR_STATE_CONNECTING);
-    esp_wifi_disconnect();
-    vTaskDelay(pdMS_TO_TICKS(100));
+    if (was_active) {
+        s_reconnect_pending = true;
+        err = esp_wifi_disconnect();
+        if (err == ESP_OK) {
+            return ESP_OK;
+        }
+        s_reconnect_pending = false;
+    }
     return esp_wifi_connect();
 }
 
@@ -484,13 +427,8 @@ esp_err_t wifi_manager_save_and_connect(const char *ssid, const char *password)
 
 esp_err_t wifi_manager_start_scan(wifi_mgr_scan_cb_t cb, void *user)
 {
-#if !WIFI_MGR_ENABLE_SCAN
     (void)cb;
     (void)user;
     ESP_LOGW(TAG, "scan disabled (USB stability); use manual SSID entry");
     return ESP_ERR_NOT_SUPPORTED;
-#else
-    /* ... kept out when disabled */
-    return ESP_ERR_NOT_SUPPORTED;
-#endif
 }

@@ -6,6 +6,8 @@
 #include <time.h>
 
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
@@ -33,6 +35,7 @@ static const char *TAG = "app_settings";
 
 static app_settings_t s_cfg;
 static bool s_ready;
+static portMUX_TYPE s_cfg_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static uint16_t clamp_u16(uint16_t v, uint16_t lo, uint16_t hi)
 {
@@ -154,47 +157,54 @@ void app_settings_get_defaults(app_settings_t *out)
 
 esp_err_t app_settings_init(void)
 {
-    app_settings_get_defaults(&s_cfg);
+    app_settings_t tmp;
+    app_settings_get_defaults(&tmp);
 
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &h);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGI(TAG, "no NVS yet; using defaults");
+        taskENTER_CRITICAL(&s_cfg_mux);
+        s_cfg = tmp;
         s_ready = true;
+        taskEXIT_CRITICAL(&s_cfg_mux);
         return ESP_OK;
     }
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "nvs_open RO failed: %s", esp_err_to_name(err));
+        taskENTER_CRITICAL(&s_cfg_mux);
+        s_cfg = tmp;
         s_ready = true;
+        taskEXIT_CRITICAL(&s_cfg_mux);
         return err;
     }
 
     uint16_t u16 = 0;
     uint8_t u8 = 0;
     if (nvs_get_u16(h, KEY_LRT_INT, &u16) == ESP_OK) {
-        s_cfg.lrt.interval_min = u16;
+        tmp.lrt.interval_min = u16;
     }
     if (nvs_get_u8(h, KEY_LRT_PS, &u8) == ESP_OK) {
-        s_cfg.lrt.period_start_h = u8;
+        tmp.lrt.period_start_h = u8;
     }
     if (nvs_get_u8(h, KEY_LRT_PE, &u8) == ESP_OK) {
-        s_cfg.lrt.period_end_h = u8;
+        tmp.lrt.period_end_h = u8;
     }
-    size_t host_len = sizeof(s_cfg.mqtt_host);
-    if (nvs_get_str(h, KEY_MQTT_H, s_cfg.mqtt_host, &host_len) != ESP_OK) {
-        s_cfg.mqtt_host[0] = '\0';
+    size_t host_len = sizeof(tmp.mqtt_host);
+    if (nvs_get_str(h, KEY_MQTT_H, tmp.mqtt_host, &host_len) != ESP_OK) {
+        tmp.mqtt_host[0] = '\0';
     }
     if (nvs_get_u16(h, KEY_MQTT_P, &u16) == ESP_OK) {
-        s_cfg.mqtt_port = u16;
+        tmp.mqtt_port = u16;
     }
     if (nvs_get_u16(h, KEY_LRT_ST, &u16) == ESP_OK) {
-        s_cfg.lrt_station_id = u16;
+        tmp.lrt_station_id = u16;
     }
     if (nvs_get_u16(h, KEY_IDLE_MIN, &u16) == ESP_OK) {
-        s_cfg.display_idle_min = u16;
+        tmp.display_idle_min = u16;
     }
     if (nvs_get_u8(h, KEY_CHAR_DBG, &u8) == ESP_OK) {
-        s_cfg.char_debug = (u8 != 0);
+        tmp.char_debug = (u8 != 0);
     }
     {
         uint16_t pins[APP_LRT_PIN_MAX];
@@ -205,36 +215,55 @@ esp_err_t app_settings_init(void)
             if (n > APP_LRT_PIN_MAX) {
                 n = APP_LRT_PIN_MAX;
             }
-            memcpy(s_cfg.lrt_pinned, pins, n * sizeof(uint16_t));
+            memcpy(tmp.lrt_pinned, pins, n * sizeof(uint16_t));
         }
     }
     nvs_close(h);
 
-    sanitize(&s_cfg);
+    sanitize(&tmp);
+    taskENTER_CRITICAL(&s_cfg_mux);
+    s_cfg = tmp;
     s_ready = true;
+    taskEXIT_CRITICAL(&s_cfg_mux);
     ESP_LOGI(TAG,
              "loaded lrt int=%u period=%u-%u station=%u pins=%u,%u,%u; mqtt=%s:%u; idle=%u min; char_dbg=%d",
-             (unsigned)s_cfg.lrt.interval_min,
-             (unsigned)s_cfg.lrt.period_start_h,
-             (unsigned)s_cfg.lrt.period_end_h,
-             (unsigned)s_cfg.lrt_station_id,
-             (unsigned)s_cfg.lrt_pinned[0],
-             (unsigned)s_cfg.lrt_pinned[1],
-             (unsigned)s_cfg.lrt_pinned[2],
-             s_cfg.mqtt_host[0] ? s_cfg.mqtt_host : "(empty)",
-             (unsigned)s_cfg.mqtt_port,
-             (unsigned)s_cfg.display_idle_min,
-             s_cfg.char_debug ? 1 : 0);
+             (unsigned)tmp.lrt.interval_min,
+             (unsigned)tmp.lrt.period_start_h,
+             (unsigned)tmp.lrt.period_end_h,
+             (unsigned)tmp.lrt_station_id,
+             (unsigned)tmp.lrt_pinned[0],
+             (unsigned)tmp.lrt_pinned[1],
+             (unsigned)tmp.lrt_pinned[2],
+             tmp.mqtt_host[0] ? tmp.mqtt_host : "(empty)",
+             (unsigned)tmp.mqtt_port,
+             (unsigned)tmp.display_idle_min,
+             tmp.char_debug ? 1 : 0);
     return ESP_OK;
 }
 
 const app_settings_t *app_settings_get(void)
 {
+    taskENTER_CRITICAL(&s_cfg_mux);
     if (!s_ready) {
         app_settings_get_defaults(&s_cfg);
         s_ready = true;
     }
+    taskEXIT_CRITICAL(&s_cfg_mux);
     return &s_cfg;
+}
+
+void app_settings_copy(app_settings_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    taskENTER_CRITICAL(&s_cfg_mux);
+    if (!s_ready) {
+        app_settings_get_defaults(&s_cfg);
+        s_ready = true;
+    }
+    *out = s_cfg;
+    taskEXIT_CRITICAL(&s_cfg_mux);
 }
 
 esp_err_t app_settings_save(const app_settings_t *in)
@@ -294,21 +323,23 @@ esp_err_t app_settings_save(const app_settings_t *in)
         return err;
     }
 
+    taskENTER_CRITICAL(&s_cfg_mux);
     s_cfg = tmp;
     s_ready = true;
+    taskEXIT_CRITICAL(&s_cfg_mux);
     ESP_LOGI(TAG,
              "saved lrt int=%u period=%u-%u station=%u pins=%u,%u,%u; mqtt=%s:%u; idle=%u min; char_dbg=%d",
-             (unsigned)s_cfg.lrt.interval_min,
-             (unsigned)s_cfg.lrt.period_start_h,
-             (unsigned)s_cfg.lrt.period_end_h,
-             (unsigned)s_cfg.lrt_station_id,
-             (unsigned)s_cfg.lrt_pinned[0],
-             (unsigned)s_cfg.lrt_pinned[1],
-             (unsigned)s_cfg.lrt_pinned[2],
-             s_cfg.mqtt_host[0] ? s_cfg.mqtt_host : "(empty)",
-             (unsigned)s_cfg.mqtt_port,
-             (unsigned)s_cfg.display_idle_min,
-             s_cfg.char_debug ? 1 : 0);
+             (unsigned)tmp.lrt.interval_min,
+             (unsigned)tmp.lrt.period_start_h,
+             (unsigned)tmp.lrt.period_end_h,
+             (unsigned)tmp.lrt_station_id,
+             (unsigned)tmp.lrt_pinned[0],
+             (unsigned)tmp.lrt_pinned[1],
+             (unsigned)tmp.lrt_pinned[2],
+             tmp.mqtt_host[0] ? tmp.mqtt_host : "(empty)",
+             (unsigned)tmp.mqtt_port,
+             (unsigned)tmp.display_idle_min,
+             tmp.char_debug ? 1 : 0);
     return ESP_OK;
 }
 

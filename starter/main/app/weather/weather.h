@@ -50,9 +50,6 @@ esp_err_t weather_parse_ha_mqtt_json(const char *json, weather_data_t *out);
 /** Short Traditional Chinese label for HA weather state (fallback). */
 const char *weather_ha_state_label_zh(const char *state);
 
-/** Legacy HKO icon label (kept for icon map compat). */
-const char *weather_icon_label(int icon);
-
 #ifdef __cplusplus
 }
 #endif
