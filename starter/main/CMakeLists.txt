@@ -26,6 +26,7 @@ idf_component_register(
         "app/ui/ui_topbar.c"
         "app/ui/ui_wifi_settings.c"
         "app/ui/ui_settings.c"
+        "app/ui/ui_csi_tune.c"
         "app/ui/ui_lrt_station_picker.c"
         "app/settings/app_settings.c"
         "app/ui/ui_lrt_schedule.c"

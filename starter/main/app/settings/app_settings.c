@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "csi_wake.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -28,6 +29,13 @@ static const char *TAG = "app_settings";
 #define KEY_STBY_MIN "stby_min"
 #define KEY_CHAR_DBG "char_dbg"
 #define KEY_CSI_WAKE "csi_wake"
+#define KEY_CSI_LVL  "csi_lvl"
+#define KEY_CSI_RAT  "csi_rat"
+#define KEY_CSI_DLT  "csi_dlt"
+#define KEY_CSI_HIT  "csi_hit"
+#define KEY_CSI_BIA  "csi_bia"
+#define KEY_CSI_ARM  "csi_arm"
+#define KEY_CSI_PNG  "csi_png"
 
 #define INTERVAL_MIN_LO 1
 #define INTERVAL_MIN_HI 180
@@ -137,8 +145,26 @@ static void sanitize(app_settings_t *s)
     }
     sanitize_pins(s->lrt_pinned);
     s->display_idle_min = clamp_u16(s->display_idle_min, IDLE_MIN_LO, IDLE_MIN_HI);
-    if (s->csi_wake_level > 3) {
-        s->csi_wake_level = 3;
+    if (s->csi.level > CSI_WAKE_MAX) {
+        s->csi.level = CSI_WAKE_MAX;
+    }
+    s->csi.min_ratio_x10 = clamp_u16(s->csi.min_ratio_x10, 15, 200);
+    s->csi.min_delta_x1000 = clamp_u16(s->csi.min_delta_x1000, 10, 300);
+    if (s->csi.req_hits < 1) {
+        s->csi.req_hits = 1;
+    } else if (s->csi.req_hits > 6) {
+        s->csi.req_hits = 6;
+    }
+    if (s->csi.wave_bias_pct > 100) {
+        s->csi.wave_bias_pct = 100;
+    }
+    s->csi.arm_delay_sec = clamp_u16(s->csi.arm_delay_sec, 5, 120);
+    if (s->csi.ping_period_ms <= 75) {
+        s->csi.ping_period_ms = 50;
+    } else if (s->csi.ping_period_ms <= 150) {
+        s->csi.ping_period_ms = 100;
+    } else {
+        s->csi.ping_period_ms = 200;
     }
 }
 
@@ -157,7 +183,11 @@ void app_settings_get_defaults(app_settings_t *out)
     out->mqtt_port = 1883;
     out->display_idle_min = 10;
     out->char_debug = false;
-    out->csi_wake_level = 2;
+    out->csi.level = CSI_WAKE_DEFAULT;
+    csi_wake_apply_preset(CSI_WAKE_DEFAULT, &out->csi);
+    out->csi.wave_bias_pct = 40;
+    out->csi.arm_delay_sec = 30;
+    out->csi.ping_period_ms = 50;
 }
 
 esp_err_t app_settings_init(void)
@@ -211,8 +241,33 @@ esp_err_t app_settings_init(void)
     if (nvs_get_u8(h, KEY_CHAR_DBG, &u8) == ESP_OK) {
         tmp.char_debug = (u8 != 0);
     }
-    if (nvs_get_u8(h, KEY_CSI_WAKE, &u8) == ESP_OK) {
-        tmp.csi_wake_level = u8;
+    if (nvs_get_u8(h, KEY_CSI_LVL, &u8) == ESP_OK) {
+        tmp.csi.level = u8;
+    } else if (nvs_get_u8(h, KEY_CSI_WAKE, &u8) == ESP_OK) {
+        /* Migrate legacy 0..3 preset (Off/Low/Med/High -> 0/3/5/7). */
+        static const uint8_t k_legacy_map[4] = { 0, 3, 5, 7 };
+        tmp.csi.level = (u8 < 4) ? k_legacy_map[u8] : CSI_WAKE_DEFAULT;
+    }
+    if (tmp.csi.level > 0) {
+        csi_wake_apply_preset(tmp.csi.level, &tmp.csi);
+    }
+    if (nvs_get_u16(h, KEY_CSI_RAT, &u16) == ESP_OK) {
+        tmp.csi.min_ratio_x10 = u16;
+    }
+    if (nvs_get_u16(h, KEY_CSI_DLT, &u16) == ESP_OK) {
+        tmp.csi.min_delta_x1000 = u16;
+    }
+    if (nvs_get_u8(h, KEY_CSI_HIT, &u8) == ESP_OK) {
+        tmp.csi.req_hits = u8;
+    }
+    if (nvs_get_u8(h, KEY_CSI_BIA, &u8) == ESP_OK) {
+        tmp.csi.wave_bias_pct = u8;
+    }
+    if (nvs_get_u16(h, KEY_CSI_ARM, &u16) == ESP_OK) {
+        tmp.csi.arm_delay_sec = u16;
+    }
+    if (nvs_get_u16(h, KEY_CSI_PNG, &u16) == ESP_OK) {
+        tmp.csi.ping_period_ms = u16;
     }
     {
         uint16_t pins[APP_LRT_PIN_MAX];
@@ -234,7 +289,7 @@ esp_err_t app_settings_init(void)
     s_ready = true;
     taskEXIT_CRITICAL(&s_cfg_mux);
     ESP_LOGI(TAG,
-             "loaded lrt int=%u period=%u-%u station=%u pins=%u,%u,%u; mqtt=%s:%u; idle=%u min; char_dbg=%d; csi=%u",
+             "loaded lrt int=%u period=%u-%u station=%u pins=%u,%u,%u; mqtt=%s:%u; idle=%u min; char_dbg=%d; csi=%u(r=%u d=%u h=%u)",
              (unsigned)tmp.lrt.interval_min,
              (unsigned)tmp.lrt.period_start_h,
              (unsigned)tmp.lrt.period_end_h,
@@ -246,7 +301,10 @@ esp_err_t app_settings_init(void)
              (unsigned)tmp.mqtt_port,
              (unsigned)tmp.display_idle_min,
              tmp.char_debug ? 1 : 0,
-             (unsigned)tmp.csi_wake_level);
+             (unsigned)tmp.csi.level,
+             (unsigned)tmp.csi.min_ratio_x10,
+             (unsigned)tmp.csi.min_delta_x1000,
+             (unsigned)tmp.csi.req_hits);
     return ESP_OK;
 }
 
@@ -323,9 +381,28 @@ esp_err_t app_settings_save(const app_settings_t *in)
         err = nvs_set_u8(h, KEY_CHAR_DBG, tmp.char_debug ? 1 : 0);
     }
     if (err == ESP_OK) {
-        err = nvs_set_u8(h, KEY_CSI_WAKE, tmp.csi_wake_level);
+        err = nvs_set_u8(h, KEY_CSI_LVL, tmp.csi.level);
     }
     if (err == ESP_OK) {
+        err = nvs_set_u16(h, KEY_CSI_RAT, tmp.csi.min_ratio_x10);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u16(h, KEY_CSI_DLT, tmp.csi.min_delta_x1000);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u8(h, KEY_CSI_HIT, tmp.csi.req_hits);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u8(h, KEY_CSI_BIA, tmp.csi.wave_bias_pct);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u16(h, KEY_CSI_ARM, tmp.csi.arm_delay_sec);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_u16(h, KEY_CSI_PNG, tmp.csi.ping_period_ms);
+    }
+    if (err == ESP_OK) {
+        (void)nvs_erase_key(h, KEY_CSI_WAKE);
         err = nvs_commit(h);
     }
     nvs_close(h);
@@ -340,7 +417,7 @@ esp_err_t app_settings_save(const app_settings_t *in)
     s_ready = true;
     taskEXIT_CRITICAL(&s_cfg_mux);
     ESP_LOGI(TAG,
-             "saved lrt int=%u period=%u-%u station=%u pins=%u,%u,%u; mqtt=%s:%u; idle=%u min; char_dbg=%d; csi=%u",
+             "saved lrt int=%u period=%u-%u station=%u pins=%u,%u,%u; mqtt=%s:%u; idle=%u min; char_dbg=%d; csi=%u(r=%u d=%u h=%u)",
              (unsigned)tmp.lrt.interval_min,
              (unsigned)tmp.lrt.period_start_h,
              (unsigned)tmp.lrt.period_end_h,
@@ -352,7 +429,10 @@ esp_err_t app_settings_save(const app_settings_t *in)
              (unsigned)tmp.mqtt_port,
              (unsigned)tmp.display_idle_min,
              tmp.char_debug ? 1 : 0,
-             (unsigned)tmp.csi_wake_level);
+             (unsigned)tmp.csi.level,
+             (unsigned)tmp.csi.min_ratio_x10,
+             (unsigned)tmp.csi.min_delta_x1000,
+             (unsigned)tmp.csi.req_hits);
     return ESP_OK;
 }
 

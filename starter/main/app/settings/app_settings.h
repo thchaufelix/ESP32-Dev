@@ -33,6 +33,16 @@ typedef struct {
 } app_update_schedule_t;
 
 typedef struct {
+    uint8_t level;            /**< 0=Off, 1..10 preset/enabled. Default 5. */
+    uint16_t min_ratio_x10;   /**< Min Z-score ratio * 10 (15..200 => 1.5..20.0). Default 55. */
+    uint16_t min_delta_x1000; /**< Min absolute delta * 1000 (10..300 => 0.010..0.300). Default 60. */
+    uint8_t req_hits;         /**< Required hits in 6-frame window (1..6). Default 3. */
+    uint8_t wave_bias_pct;    /**< Weight % of fast delta d_prev vs d_base (0..100). Default 40. */
+    uint16_t arm_delay_sec;   /**< Seconds after idle before CSI arms (5..120). Default 30. */
+    uint16_t ping_period_ms;  /**< Gateway ICMP probe period ms (50, 100, or 200). Default 50. */
+} app_csi_cfg_t;
+
+typedef struct {
     app_update_schedule_t lrt;
     /** LRT Next Train Stop ID (see lrt_stations.h). Default 藍地 = 350. */
     uint16_t lrt_station_id;
@@ -54,11 +64,8 @@ typedef struct {
      * device-state mapping. Default false. Persisted in NVS.
      */
     bool char_debug;
-    /**
-     * Idle Wi-Fi CSI wave-to-wake sensitivity (0=Off, 1=Low, 2=Med, 3=High).
-     * Arms 30s after entering idle. Default 2 (Med). Persisted in NVS.
-     */
-    uint8_t csi_wake_level;
+    /** Idle Wi-Fi CSI wave-to-wake configuration. Persisted in NVS. */
+    app_csi_cfg_t csi;
 } app_settings_t;
 
 /** Defaults: LRT 1 min / 0-24 / 藍地; no pins; mqtt host empty, port 1883; idle 10. */

@@ -16,6 +16,7 @@
 #include "ui_weather.h"
 #include "ui_wifi_settings.h"
 #include "ui_settings.h"
+#include "ui_csi_tune.h"
 #include "ui_lrt_station_picker.h"
 #include "ui_idle.h"
 #include "ui_ha_controls.h"
@@ -107,7 +108,7 @@ static void refresh_status_ui(void)
     }
 
     if (!ui_wifi_settings_is_visible() && !ui_settings_is_visible() &&
-        !ui_lrt_station_picker_is_visible()) {
+        !ui_lrt_station_picker_is_visible() && !ui_csi_tune_is_visible()) {
         int8_t rssi = connected ? wifi_manager_get_rssi() : (int8_t)-127;
         ui_topbar_update(connected, rssi);
     }
@@ -130,6 +131,7 @@ static void ui_poll_timer_cb(lv_timer_t *timer)
 static void on_wifi_icon_tap(void *user)
 {
     (void)user;
+    ui_csi_tune_hide();
     ui_lrt_station_picker_hide();
     ui_settings_hide();
     ui_wifi_settings_show();
@@ -138,6 +140,7 @@ static void on_wifi_icon_tap(void *user)
 static void on_settings_icon_tap(void *user)
 {
     (void)user;
+    ui_csi_tune_hide();
     ui_wifi_settings_hide();
     ui_lrt_station_picker_hide();
     ui_settings_show();
@@ -153,6 +156,7 @@ static void on_wifi_settings_back(void *user)
 static void on_settings_back(void *user)
 {
     (void)user;
+    ui_csi_tune_hide();
     ui_lrt_station_picker_hide();
     ui_settings_hide();
     refresh_status_ui();
@@ -171,6 +175,20 @@ static void on_station_picker_back(void *user)
 {
     (void)user;
     ui_lrt_station_picker_hide();
+}
+
+static void on_csi_tune_back(void *user)
+{
+    (void)user;
+    ui_csi_tune_hide();
+}
+
+static void on_csi_tune_saved(void *user)
+{
+    (void)user;
+    ui_csi_tune_hide();
+    ui_settings_refresh_csi_ui();
+    ui_idle_apply_settings();
 }
 
 static void on_station_picked(void *user, int station_id)
@@ -307,6 +325,7 @@ esp_err_t ui_app_init(void)
     ui_wifi_settings_prepare(scr, on_wifi_settings_back, NULL);
     ui_settings_prepare(scr, on_settings_back, on_settings_applied, NULL);
     ui_lrt_station_picker_prepare(scr, on_station_picker_back, on_station_picked, NULL);
+    ui_csi_tune_prepare(scr, on_csi_tune_back, on_csi_tune_saved, NULL);
 
     refresh_status_ui();
     lv_timer_create(ui_poll_timer_cb, 1000, NULL);
