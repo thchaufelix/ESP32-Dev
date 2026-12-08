@@ -27,6 +27,7 @@ static const char *TAG = "app_settings";
 #define KEY_IDLE_MIN "idle_min"
 #define KEY_STBY_MIN "stby_min"
 #define KEY_CHAR_DBG "char_dbg"
+#define KEY_CSI_WAKE "csi_wake"
 
 #define INTERVAL_MIN_LO 1
 #define INTERVAL_MIN_HI 180
@@ -136,6 +137,9 @@ static void sanitize(app_settings_t *s)
     }
     sanitize_pins(s->lrt_pinned);
     s->display_idle_min = clamp_u16(s->display_idle_min, IDLE_MIN_LO, IDLE_MIN_HI);
+    if (s->csi_wake_level > 3) {
+        s->csi_wake_level = 3;
+    }
 }
 
 void app_settings_get_defaults(app_settings_t *out)
@@ -153,6 +157,7 @@ void app_settings_get_defaults(app_settings_t *out)
     out->mqtt_port = 1883;
     out->display_idle_min = 10;
     out->char_debug = false;
+    out->csi_wake_level = 2;
 }
 
 esp_err_t app_settings_init(void)
@@ -206,6 +211,9 @@ esp_err_t app_settings_init(void)
     if (nvs_get_u8(h, KEY_CHAR_DBG, &u8) == ESP_OK) {
         tmp.char_debug = (u8 != 0);
     }
+    if (nvs_get_u8(h, KEY_CSI_WAKE, &u8) == ESP_OK) {
+        tmp.csi_wake_level = u8;
+    }
     {
         uint16_t pins[APP_LRT_PIN_MAX];
         memset(pins, 0, sizeof(pins));
@@ -226,7 +234,7 @@ esp_err_t app_settings_init(void)
     s_ready = true;
     taskEXIT_CRITICAL(&s_cfg_mux);
     ESP_LOGI(TAG,
-             "loaded lrt int=%u period=%u-%u station=%u pins=%u,%u,%u; mqtt=%s:%u; idle=%u min; char_dbg=%d",
+             "loaded lrt int=%u period=%u-%u station=%u pins=%u,%u,%u; mqtt=%s:%u; idle=%u min; char_dbg=%d; csi=%u",
              (unsigned)tmp.lrt.interval_min,
              (unsigned)tmp.lrt.period_start_h,
              (unsigned)tmp.lrt.period_end_h,
@@ -237,7 +245,8 @@ esp_err_t app_settings_init(void)
              tmp.mqtt_host[0] ? tmp.mqtt_host : "(empty)",
              (unsigned)tmp.mqtt_port,
              (unsigned)tmp.display_idle_min,
-             tmp.char_debug ? 1 : 0);
+             tmp.char_debug ? 1 : 0,
+             (unsigned)tmp.csi_wake_level);
     return ESP_OK;
 }
 
@@ -314,6 +323,9 @@ esp_err_t app_settings_save(const app_settings_t *in)
         err = nvs_set_u8(h, KEY_CHAR_DBG, tmp.char_debug ? 1 : 0);
     }
     if (err == ESP_OK) {
+        err = nvs_set_u8(h, KEY_CSI_WAKE, tmp.csi_wake_level);
+    }
+    if (err == ESP_OK) {
         err = nvs_commit(h);
     }
     nvs_close(h);
@@ -328,7 +340,7 @@ esp_err_t app_settings_save(const app_settings_t *in)
     s_ready = true;
     taskEXIT_CRITICAL(&s_cfg_mux);
     ESP_LOGI(TAG,
-             "saved lrt int=%u period=%u-%u station=%u pins=%u,%u,%u; mqtt=%s:%u; idle=%u min; char_dbg=%d",
+             "saved lrt int=%u period=%u-%u station=%u pins=%u,%u,%u; mqtt=%s:%u; idle=%u min; char_dbg=%d; csi=%u",
              (unsigned)tmp.lrt.interval_min,
              (unsigned)tmp.lrt.period_start_h,
              (unsigned)tmp.lrt.period_end_h,
@@ -339,7 +351,8 @@ esp_err_t app_settings_save(const app_settings_t *in)
              tmp.mqtt_host[0] ? tmp.mqtt_host : "(empty)",
              (unsigned)tmp.mqtt_port,
              (unsigned)tmp.display_idle_min,
-             tmp.char_debug ? 1 : 0);
+             tmp.char_debug ? 1 : 0,
+             (unsigned)tmp.csi_wake_level);
     return ESP_OK;
 }
 
