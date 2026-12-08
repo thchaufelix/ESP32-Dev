@@ -14,6 +14,7 @@
 #include "freertos/task.h"
 #include "https_guard.h"
 #include "lvgl.h"
+#include "ui_csi_tune.h"
 #include "ui_lrt_schedule.h"
 #include "ui_weather.h"
 #include "waveshare_rgb_lcd_port.h"
@@ -418,6 +419,10 @@ static void hook_indevs(void)
 static void idle_check_cb(lv_timer_t *timer)
 {
     (void)timer;
+    if (ui_csi_tune_is_visible()) {
+        note_activity();
+        return;
+    }
     uint32_t idle_ms = app_settings_display_idle_ms();
 
     if (s_dimmed) {
