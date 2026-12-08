@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "app_settings.h"
+#include "csi_wake.h"
 #include "esp_log.h"
 #include "fonts.h"
 #include "lrt_stations.h"
@@ -18,6 +19,7 @@ typedef struct {
     int lo;
     int hi;
     const char *suffix;
+    const char *(*fmt_fn)(int v);
 } spinner_ctx_t;
 
 static lv_obj_t *s_parent;
@@ -41,6 +43,9 @@ static int s_lrt_ps;
 static int s_lrt_pe;
 static int s_mqtt_port;
 static int s_idle_min;
+static int s_csi_wake;
+static bool s_char_debug;
+static lv_obj_t *s_debug_sw;
 
 static void format_val(char *buf, size_t n, int v, const char *suffix)
 {
@@ -56,9 +61,18 @@ static void refresh_spinner(spinner_ctx_t *ctx)
     if (ctx == NULL || ctx->val_lbl == NULL || ctx->value == NULL) {
         return;
     }
+    if (ctx->fmt_fn != NULL) {
+        lv_label_set_text(ctx->val_lbl, ctx->fmt_fn(*ctx->value));
+        return;
+    }
     char buf[24];
     format_val(buf, sizeof(buf), *ctx->value, ctx->suffix);
     lv_label_set_text(ctx->val_lbl, buf);
+}
+
+static const char *csi_wake_fmt(int v)
+{
+    return csi_wake_level_label((uint8_t)v);
 }
 
 static void spinner_adjust(spinner_ctx_t *ctx, int delta)
@@ -93,8 +107,18 @@ static void spinner_plus_cb(lv_event_t *e)
     spinner_adjust((spinner_ctx_t *)lv_event_get_user_data(e), 1);
 }
 
-static lv_obj_t *add_spinner_row(lv_obj_t *parent, const char *label, int *value,
-                                 int lo, int hi, const char *suffix)
+static void debug_sw_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) {
+        return;
+    }
+    lv_obj_t *sw = lv_event_get_target(e);
+    s_char_debug = lv_obj_has_state(sw, LV_STATE_CHECKED);
+}
+
+static lv_obj_t *add_spinner_row_fmt(lv_obj_t *parent, const char *label, int *value,
+                                     int lo, int hi, const char *suffix,
+                                     const char *(*fmt_fn)(int v))
 {
     lv_obj_t *row = lv_obj_create(parent);
     lv_obj_set_width(row, LV_PCT(100));
@@ -123,11 +147,16 @@ static lv_obj_t *add_spinner_row(lv_obj_t *parent, const char *label, int *value
     lv_obj_set_style_pad_column(ctrl, 6, 0);
     lv_obj_clear_flag(ctrl, LV_OBJ_FLAG_SCROLLABLE);
 
+    if (s_spinner_count >= (int)(sizeof(s_spinners) / sizeof(s_spinners[0]))) {
+        ESP_LOGE(TAG, "spinner limit reached (%d)", s_spinner_count);
+        return row;
+    }
     spinner_ctx_t *ctx = &s_spinners[s_spinner_count++];
     ctx->value = value;
     ctx->lo = lo;
     ctx->hi = hi;
     ctx->suffix = suffix;
+    ctx->fmt_fn = fmt_fn;
 
     lv_obj_t *minus = lv_button_create(ctrl);
     lv_obj_set_size(minus, 40, 36);
@@ -151,6 +180,12 @@ static lv_obj_t *add_spinner_row(lv_obj_t *parent, const char *label, int *value
     lv_obj_add_event_cb(plus, spinner_plus_cb, LV_EVENT_CLICKED, ctx);
 
     return row;
+}
+
+static lv_obj_t *add_spinner_row(lv_obj_t *parent, const char *label, int *value,
+                                 int lo, int hi, const char *suffix)
+{
+    return add_spinner_row_fmt(parent, label, value, lo, hi, suffix, NULL);
 }
 
 static lv_obj_t *add_section_title(lv_obj_t *parent, const char *text)
@@ -269,6 +304,8 @@ static void save_btn_cb(lv_event_t *e)
     out.lrt.period_end_h = (uint8_t)s_lrt_pe;
     out.mqtt_port = (uint16_t)s_mqtt_port;
     out.display_idle_min = (uint16_t)s_idle_min;
+    out.csi_wake_level = (uint8_t)s_csi_wake;
+    out.char_debug = s_char_debug;
     const char *host = s_mqtt_host_ta ? lv_textarea_get_text(s_mqtt_host_ta) : "";
     snprintf(out.mqtt_host, sizeof(out.mqtt_host), "%s", host ? host : "");
 
@@ -297,8 +334,17 @@ static void load_draft_from_settings(void)
     s_lrt_pe = (int)cur->lrt.period_end_h;
     s_mqtt_port = (int)(cur->mqtt_port ? cur->mqtt_port : 1883);
     s_idle_min = (int)cur->display_idle_min;
+    s_csi_wake = (int)cur->csi_wake_level;
+    s_char_debug = cur->char_debug;
     if (s_mqtt_host_ta) {
         lv_textarea_set_text(s_mqtt_host_ta, cur->mqtt_host);
+    }
+    if (s_debug_sw) {
+        if (s_char_debug) {
+            lv_obj_add_state(s_debug_sw, LV_STATE_CHECKED);
+        } else {
+            lv_obj_remove_state(s_debug_sw, LV_STATE_CHECKED);
+        }
     }
 }
 
@@ -312,6 +358,7 @@ static void build_page(void)
     s_kb_shade = NULL;
     s_mqtt_host_ta = NULL;
     s_station_btn_lbl = NULL;
+    s_debug_sw = NULL;
     ESP_LOGI(TAG, "building settings page (MQTT + LRT; no weather interval)");
 
     s_page = lv_obj_create(s_parent);
@@ -423,11 +470,48 @@ static void build_page(void)
     add_spinner_row(body, "Period end", &s_lrt_pe, 0, 24, "h");
 
     add_section_title(body, "Display");
+
     add_spinner_row(body, "Idle dim", &s_idle_min, 0, 180, "min");
+    add_spinner_row_fmt(body, "Wave wake (CSI)", &s_csi_wake,
+                        CSI_WAKE_OFF, CSI_WAKE_HIGH, "", csi_wake_fmt);
+
+    lv_obj_t *dbg_row = lv_obj_create(body);
+    lv_obj_set_width(dbg_row, LV_PCT(100));
+    lv_obj_set_height(dbg_row, 44);
+    lv_obj_set_style_bg_opa(dbg_row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(dbg_row, 0, 0);
+    lv_obj_set_style_pad_all(dbg_row, 0, 0);
+    lv_obj_set_style_pad_hor(dbg_row, 4, 0);
+    lv_obj_set_flex_flow(dbg_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(dbg_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(dbg_row, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *dbg_lbl = lv_label_create(dbg_row);
+    lv_label_set_text(dbg_lbl, "Char debug");
+    lv_obj_set_style_text_font(dbg_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(dbg_lbl, lv_color_hex(0xd1d5db), 0);
+
+    s_debug_sw = lv_switch_create(dbg_row);
+    lv_obj_add_event_cb(s_debug_sw, debug_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    if (s_char_debug) {
+        lv_obj_add_state(s_debug_sw, LV_STATE_CHECKED);
+    }
+
+    lv_obj_t *dbg_hint = lv_label_create(body);
+    lv_label_set_text(dbg_hint,
+                      "On: tap Fubuki / Gura to cycle poses. Off: Fubuki follows weather,"
+                      " Gura follows dehumidifier / lights.");
+    lv_obj_set_width(dbg_hint, LV_PCT(100));
+    lv_obj_set_style_text_font(dbg_hint, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(dbg_hint, lv_color_hex(0x6b7280), 0);
+    lv_label_set_long_mode(dbg_hint, LV_LABEL_LONG_WRAP);
+
     lv_obj_t *idle_hint = lv_label_create(body);
     lv_label_set_text(idle_hint,
                       "0 = never. After N min with no touch: dim backlight, stop RGB/PCLK,"
-                      " and pause LRT until next touch (restore RGB + fetch).");
+                      " and pause LRT until next touch or Wave wake (CSI arms 30s after idle)."
+                      " WiFi and MQTT stay connected. First wake touch is ignored as a press.");
     lv_obj_set_width(idle_hint, LV_PCT(100));
     lv_obj_set_style_text_font(idle_hint, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(idle_hint, lv_color_hex(0x6b7280), 0);
@@ -468,6 +552,7 @@ void ui_settings_prepare(lv_obj_t *parent,
     s_kb_shade = NULL;
     s_mqtt_host_ta = NULL;
     s_station_btn_lbl = NULL;
+    s_debug_sw = NULL;
 }
 
 void ui_settings_show(void)
@@ -495,16 +580,19 @@ void ui_settings_hide(void)
         return;
     }
     hide_keyboard();
-    lv_obj_del(s_page);
+    lv_obj_t *page = s_page;
     s_page = NULL;
     s_status = NULL;
     s_mqtt_host_ta = NULL;
     s_station_btn_lbl = NULL;
+    s_debug_sw = NULL;
     s_kb = NULL;
     s_kb_shade = NULL;
     s_built = false;
     s_spinner_count = 0;
     memset(s_spinners, 0, sizeof(s_spinners));
+    lv_obj_add_flag(page, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_delete_async(page);
 }
 
 bool ui_settings_is_visible(void)

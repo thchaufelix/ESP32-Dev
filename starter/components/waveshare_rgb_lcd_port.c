@@ -5,13 +5,67 @@
 
 #include "waveshare_rgb_lcd_port.h"
 
+#include <stdlib.h>
+
+#include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_touch_gt911.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 static const char *TAG = "lcd_port";
 static i2c_master_bus_handle_t s_i2c_bus = NULL;
+static i2c_master_dev_handle_t s_ch422g_mode_dev = NULL;
+static i2c_master_dev_handle_t s_ch422g_io_dev = NULL;
+static SemaphoreHandle_t s_ch422g_mu = NULL;
+
+/* Keep DOUBLE_FULL framebuffers across panel_del so idle-dim wake does not
+ * need a fresh 1.5 MB SPIRAM DMA alloc beside the GIF canvases. */
+#define RGB_FB_ALIGN 128
+static void *s_keep_fb[ESP_RGB_LCD_PANEL_MAX_FB_NUM];
+static uint8_t s_keep_fb_count;
+static size_t s_keep_fb_size;
+
+static esp_err_t rgb_keep_framebuffers(uint8_t num_fbs)
+{
+    const size_t fb_size = (size_t)EXAMPLE_LCD_H_RES * EXAMPLE_LCD_V_RES *
+                           (EXAMPLE_RGB_DATA_WIDTH / 8);
+    if (num_fbs == 0 || num_fbs > ESP_RGB_LCD_PANEL_MAX_FB_NUM) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_keep_fb_count == num_fbs && s_keep_fb_size == fb_size) {
+        return ESP_OK;
+    }
+    for (int i = 0; i < ESP_RGB_LCD_PANEL_MAX_FB_NUM; i++) {
+        if (s_keep_fb[i] != NULL) {
+            free(s_keep_fb[i]);
+            s_keep_fb[i] = NULL;
+        }
+    }
+    s_keep_fb_count = 0;
+    s_keep_fb_size = 0;
+    for (uint8_t i = 0; i < num_fbs; i++) {
+        s_keep_fb[i] = heap_caps_aligned_calloc(RGB_FB_ALIGN, 1, fb_size,
+                                                MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+        if (s_keep_fb[i] == NULL) {
+            ESP_LOGE(TAG, "persistent fb[%u] %u bytes failed (psram free=%u largest=%u)",
+                     i, (unsigned)fb_size,
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+            for (uint8_t j = 0; j < i; j++) {
+                free(s_keep_fb[j]);
+                s_keep_fb[j] = NULL;
+            }
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    s_keep_fb_count = num_fbs;
+    s_keep_fb_size = fb_size;
+    ESP_LOGI(TAG, "persistent RGB FBs: %u x %u bytes", num_fbs, (unsigned)fb_size);
+    return ESP_OK;
+}
 
 static esp_err_t i2c_master_init_if_needed(void)
 {
@@ -32,21 +86,59 @@ static esp_err_t i2c_master_init_if_needed(void)
     return i2c_new_master_bus(&bus_config, &s_i2c_bus);
 }
 
-static esp_err_t i2c_write_bytes(uint8_t device_addr, const uint8_t *data, size_t len)
+static esp_err_t ch422g_init_devices_if_needed(void)
 {
-    i2c_device_config_t dev_cfg = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address = device_addr,
-        .scl_speed_hz = I2C_MASTER_FREQ_HZ,
-    };
-    i2c_master_dev_handle_t dev_handle = NULL;
-    esp_err_t ret = i2c_master_bus_add_device(s_i2c_bus, &dev_cfg, &dev_handle);
-    if (ret != ESP_OK) {
-        return ret;
+    esp_err_t err = i2c_master_init_if_needed();
+    if (err != ESP_OK) {
+        return err;
     }
-    ret = i2c_master_transmit(dev_handle, data, len, I2C_MASTER_TIMEOUT_MS);
-    esp_err_t rm = i2c_master_bus_rm_device(dev_handle);
-    return (ret != ESP_OK) ? ret : rm;
+    if (s_ch422g_mu == NULL) {
+        s_ch422g_mu = xSemaphoreCreateMutex();
+        if (s_ch422g_mu == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    if (s_ch422g_mode_dev == NULL) {
+        i2c_device_config_t dev_cfg = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = 0x24,
+            .scl_speed_hz = I2C_MASTER_FREQ_HZ,
+        };
+        err = i2c_master_bus_add_device(s_i2c_bus, &dev_cfg, &s_ch422g_mode_dev);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    if (s_ch422g_io_dev == NULL) {
+        i2c_device_config_t dev_cfg = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = 0x38,
+            .scl_speed_hz = I2C_MASTER_FREQ_HZ,
+        };
+        err = i2c_master_bus_add_device(s_i2c_bus, &dev_cfg, &s_ch422g_io_dev);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    return ESP_OK;
+}
+
+static esp_err_t ch422g_write_exio(uint8_t value)
+{
+    esp_err_t err = ch422g_init_devices_if_needed();
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (xSemaphoreTake(s_ch422g_mu, pdMS_TO_TICKS(I2C_MASTER_TIMEOUT_MS)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    uint8_t mode_val = 0x01;
+    err = i2c_master_transmit(s_ch422g_mode_dev, &mode_val, 1, I2C_MASTER_TIMEOUT_MS);
+    if (err == ESP_OK) {
+        err = i2c_master_transmit(s_ch422g_io_dev, &value, 1, I2C_MASTER_TIMEOUT_MS);
+    }
+    xSemaphoreGive(s_ch422g_mu);
+    return err;
 }
 
 #if CONFIG_EXAMPLE_LCD_TOUCH_CONTROLLER_GT911
@@ -62,45 +154,46 @@ static esp_err_t touch_reset_gpio_init(void)
     return gpio_config(&io_conf);
 }
 
-static esp_err_t ch422g_init_for_output(void)
-{
-    uint8_t write_buf = 0x01;
-    return i2c_write_bytes(0x24, &write_buf, 1);
-}
-
 static esp_err_t waveshare_esp32_s3_touch_reset(void)
 {
-    uint8_t write_buf = 0x2C;
-
-    ESP_ERROR_CHECK(ch422g_init_for_output());
+    esp_err_t err = ch422g_init_devices_if_needed();
+    if (err != ESP_OK) {
+        return err;
+    }
     ESP_ERROR_CHECK(touch_reset_gpio_init());
-    ESP_ERROR_CHECK(i2c_write_bytes(0x38, &write_buf, 1));
-    esp_rom_delay_us(100 * 1000);
-    gpio_set_level(EXAMPLE_TOUCH_RESET_GPIO, 0);
-    esp_rom_delay_us(100 * 1000);
-    write_buf = 0x2E;
-    ESP_ERROR_CHECK(i2c_write_bytes(0x38, &write_buf, 1));
-    esp_rom_delay_us(200 * 1000);
-    return ESP_OK;
+    if (xSemaphoreTake(s_ch422g_mu, pdMS_TO_TICKS(I2C_MASTER_TIMEOUT_MS)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    uint8_t mode_val = 0x01;
+    uint8_t write_buf = 0x2C;
+    err = i2c_master_transmit(s_ch422g_mode_dev, &mode_val, 1, I2C_MASTER_TIMEOUT_MS);
+    if (err == ESP_OK) {
+        err = i2c_master_transmit(s_ch422g_io_dev, &write_buf, 1, I2C_MASTER_TIMEOUT_MS);
+    }
+    if (err == ESP_OK) {
+        esp_rom_delay_us(100 * 1000);
+        gpio_set_level(EXAMPLE_TOUCH_RESET_GPIO, 0);
+        esp_rom_delay_us(100 * 1000);
+        write_buf = 0x2E;
+        err = i2c_master_transmit(s_ch422g_io_dev, &write_buf, 1, I2C_MASTER_TIMEOUT_MS);
+    }
+    xSemaphoreGive(s_ch422g_mu);
+    if (err == ESP_OK) {
+        esp_rom_delay_us(200 * 1000);
+    }
+    return err;
 }
 #endif
 
 esp_err_t waveshare_rgb_lcd_backlight_on(void)
 {
-    uint8_t write_buf = 0x1E;
-
-    ESP_ERROR_CHECK(i2c_master_init_if_needed());
-    ESP_ERROR_CHECK(ch422g_init_for_output());
-    return i2c_write_bytes(0x38, &write_buf, 1);
+    return ch422g_write_exio(0x1E);
 }
 
 esp_err_t waveshare_rgb_lcd_backlight_off(void)
 {
-    uint8_t write_buf = 0x1A;
-
-    ESP_ERROR_CHECK(i2c_master_init_if_needed());
-    ESP_ERROR_CHECK(ch422g_init_for_output());
-    return i2c_write_bytes(0x38, &write_buf, 1);
+    return ch422g_write_exio(0x1A);
 }
 
 esp_err_t waveshare_esp32_s3_rgb_panel_new(esp_lv_adapter_tear_avoid_mode_t tear_mode,
@@ -166,7 +259,15 @@ esp_err_t waveshare_esp32_s3_rgb_panel_new(esp_lv_adapter_tear_avoid_mode_t tear
         },
     };
 
-    esp_err_t err = esp_lcd_new_rgb_panel(&panel_config, panel_handle);
+    esp_err_t err = rgb_keep_framebuffers(num_fbs);
+    if (err != ESP_OK) {
+        return err;
+    }
+    for (uint8_t i = 0; i < num_fbs; i++) {
+        panel_config.user_fbs[i] = s_keep_fb[i];
+    }
+
+    err = esp_lcd_new_rgb_panel(&panel_config, panel_handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "esp_lcd_new_rgb_panel failed: %s", esp_err_to_name(err));
         *panel_handle = NULL;

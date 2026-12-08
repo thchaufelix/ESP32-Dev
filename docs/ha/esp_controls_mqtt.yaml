@@ -1,0 +1,154 @@
+# Home Assistant package: MQTT control keys + retained device states + bathroom humidity
+# for ESP32-S3-Touch-LCD-7 (`esp32-s3-lcd7-01`).
+#
+# Install:
+#   1. Copy this file to config/packages/esp_controls_mqtt.yaml
+#      (enable packages in configuration.yaml: homeassistant.packages: !include_dir_named packages)
+#   2. Replace entity_ids below (`light.shapes_dd26`, `light.nanoleaf_iml_19a`,
+#      `humidifier.dehumidifier`, `sensor.bathroom_humidity`) with your actual HA entities.
+#   3. Developer Tools -> YAML -> Check -> Reload Automations.
+#
+# Topics:
+#   ESP -> HA (QoS 1, payload "TOGGLE"):
+#     home/esp/esp32-s3-lcd7-01/cmd/light/shapes_dd26
+#     home/esp/esp32-s3-lcd7-01/cmd/light/nanoleaf_iml_19a
+#     home/esp/esp32-s3-lcd7-01/cmd/light/group
+#     home/esp/esp32-s3-lcd7-01/cmd/dehumidifier
+#   HA -> ESP (QoS 1, retained):
+#     home/ha/light/shapes_dd26/state         "ON" / "OFF"
+#     home/ha/light/nanoleaf_iml_19a/state    "ON" / "OFF"
+#     home/ha/dehumidifier/state              "ON" / "OFF"
+#     home/ha/humidity                        numeric RH % (e.g. "62.5")
+
+automation:
+  - id: esp_cmd_light_shapes
+    alias: ESP toggle light shapes_dd26
+    mode: queued
+    trigger:
+      - platform: mqtt
+        topic: home/esp/esp32-s3-lcd7-01/cmd/light/shapes_dd26
+        payload: "TOGGLE"
+    action:
+      - action: light.toggle
+        target:
+          entity_id: light.shapes_dd26
+
+  - id: esp_cmd_light_iml
+    alias: ESP toggle light nanoleaf_iml_19a
+    mode: queued
+    trigger:
+      - platform: mqtt
+        topic: home/esp/esp32-s3-lcd7-01/cmd/light/nanoleaf_iml_19a
+        payload: "TOGGLE"
+    action:
+      - action: light.toggle
+        target:
+          entity_id: light.nanoleaf_iml_19a
+
+  - id: esp_cmd_light_group
+    alias: ESP toggle both lights
+    mode: queued
+    trigger:
+      - platform: mqtt
+        topic: home/esp/esp32-s3-lcd7-01/cmd/light/group
+        payload: "TOGGLE"
+    action:
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: light.shapes_dd26
+                state: "off"
+              - condition: state
+                entity_id: light.nanoleaf_iml_19a
+                state: "off"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id:
+                    - light.shapes_dd26
+                    - light.nanoleaf_iml_19a
+        default:
+          - action: light.turn_off
+            target:
+              entity_id:
+                - light.shapes_dd26
+                - light.nanoleaf_iml_19a
+
+  - id: esp_cmd_dehumidifier
+    alias: ESP toggle dehumidifier
+    mode: queued
+    trigger:
+      - platform: mqtt
+        topic: home/esp/esp32-s3-lcd7-01/cmd/dehumidifier
+        payload: "TOGGLE"
+    action:
+      - action: humidifier.toggle
+        target:
+          entity_id: humidifier.dehumidifier
+
+  - id: esp_pub_state_shapes
+    alias: ESP publish shapes_dd26 state
+    mode: restart
+    trigger:
+      - platform: state
+        entity_id: light.shapes_dd26
+      - platform: homeassistant
+        event: start
+    action:
+      - action: mqtt.publish
+        data:
+          topic: home/ha/light/shapes_dd26/state
+          retain: true
+          qos: 1
+          payload: "{{ 'ON' if is_state('light.shapes_dd26', 'on') else 'OFF' }}"
+
+  - id: esp_pub_state_iml
+    alias: ESP publish nanoleaf_iml_19a state
+    mode: restart
+    trigger:
+      - platform: state
+        entity_id: light.nanoleaf_iml_19a
+      - platform: homeassistant
+        event: start
+    action:
+      - action: mqtt.publish
+        data:
+          topic: home/ha/light/nanoleaf_iml_19a/state
+          retain: true
+          qos: 1
+          payload: "{{ 'ON' if is_state('light.nanoleaf_iml_19a', 'on') else 'OFF' }}"
+
+  - id: esp_pub_state_dehum
+    alias: ESP publish dehumidifier state
+    mode: restart
+    trigger:
+      - platform: state
+        entity_id: humidifier.dehumidifier
+      - platform: homeassistant
+        event: start
+    action:
+      - action: mqtt.publish
+        data:
+          topic: home/ha/dehumidifier/state
+          retain: true
+          qos: 1
+          payload: "{{ 'ON' if is_state('humidifier.dehumidifier', 'on') else 'OFF' }}"
+
+  - id: esp_pub_bathroom_humidity
+    alias: ESP publish bathroom humidity
+    mode: restart
+    trigger:
+      - platform: state
+        entity_id: sensor.bathroom_humidity
+      - platform: homeassistant
+        event: start
+    condition:
+      - condition: template
+        value_template: "{{ states('sensor.bathroom_humidity') not in ['unknown', 'unavailable', 'none'] }}"
+    action:
+      - action: mqtt.publish
+        data:
+          topic: home/ha/humidity
+          retain: true
+          qos: 1
+          payload: "{{ states('sensor.bathroom_humidity') }}"

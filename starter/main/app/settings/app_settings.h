@@ -49,6 +49,16 @@ typedef struct {
      * fetches. 0 = never auto-dim. Default 10. Clamped 0..180.
      */
     uint16_t display_idle_min;
+    /**
+     * When true, tapping Fubuki / Gura cycles poses and ignores weather /
+     * device-state mapping. Default false. Persisted in NVS.
+     */
+    bool char_debug;
+    /**
+     * Idle Wi-Fi CSI wave-to-wake sensitivity (0=Off, 1=Low, 2=Med, 3=High).
+     * Arms 30s after entering idle. Default 2 (Med). Persisted in NVS.
+     */
+    uint8_t csi_wake_level;
 } app_settings_t;
 
 /** Defaults: LRT 1 min / 0-24 / 藍地; no pins; mqtt host empty, port 1883; idle 10. */
@@ -59,6 +69,9 @@ esp_err_t app_settings_init(void);
 
 /** Current settings (always valid after init). */
 const app_settings_t *app_settings_get(void);
+
+/** Thread-safe snapshot copy of current settings. */
+void app_settings_copy(app_settings_t *out);
 
 /** Validate, clamp, persist to NVS, update in-memory copy. */
 esp_err_t app_settings_save(const app_settings_t *in);

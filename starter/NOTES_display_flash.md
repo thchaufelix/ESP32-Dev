@@ -74,3 +74,48 @@ Then UI ready + WiFi OK but clock/weather/LRT frozen.
 - Tear mode → `DOUBLE_FULL` (panel FBs in PSRAM; no 80KB INTERNAL partial buf)
 - Patch adapter: bridge `heap_caps_calloc(..., MALLOC_CAP_INTERNAL)`; partial buf honors `use_psram`
 - `tools/patch_esp_lvgl_adapter.py` re-applied from `main/CMakeLists.txt`
+
+## Current resource budget (2026-12-07, `fix/inspect-hardening-cleanup`)
+
+Board is ESP32-S3N16R8: **16 MB flash**, **8 MB oct PSRAM**. Keep Flash+PSRAM **80 MHz** (`CONFIG_SPI_FLASH_HPM_DIS=y`). Re-measure with `idf.py size` in `starter/` after sourcing the EIM profile.
+
+### App flash (8 MB factory)
+
+| | |
+|---|---|
+| Factory partition | `0x800000` (8.00 MB) at `0x10000` (`partitions.csv`) |
+| App binary | `0x2f1d50` (~2.94 MB) |
+| Free in factory | `0x50e2b0` (~5.06 MB, **63%**) |
+| Eight char GIFs | ~1.40 MB (`main/assets/chars/*_200x200.gif`) |
+| Bootloader | `0x5820`; slot **31%** free |
+
+With `factory` enlarged to 8 MB, there is ~5.06 MB of free app flash headroom. Still avoid embedding uncompressed 640×360 source GIFs into the app.
+
+`idf.py size` image: Flash Data **1,835,232** (mostly `.rodata` / GIFs), Flash Code **1,030,204**. Total image **3,087,582** bytes.
+
+### Chip flash (headroom)
+
+16 MB chip. Factory (`0x800000`) ends at `0x810000`. About **7.94 MB** after that remains unused by the partition table (`nvs` + `phy_init` + `factory` only).
+
+### Internal RAM (DIRAM)
+
+| | Used | Remain | Total |
+|---|---:|---:|---:|
+| DIRAM | 242,766 (71.03%) | **98,994** | 341,760 |
+| `.text` | 198,215 | | |
+| `.data` | 22,867 | | |
+| `.bss` | 20,656 | | |
+| `.vectors` | 1,028 | | |
+| RTC SLOW / FAST | 36 B / 24 B | 8,156 / 8,168 B | 8,192 each |
+
+Most `malloc` goes to PSRAM (`SPIRAM_MALLOC_ALWAYSINTERNAL=0`). The ~99 KB DIRAM remainder is for DMA / Wi‑Fi / stacks that must stay internal. `RESERVE_INTERNAL` is 20,480.
+
+### PSRAM (8 MB, runtime)
+
+Plenty. Typical live users:
+
+- Two GIF RGB565 canvases: `2 × 200 × 200 × 2` ≈ **156 KB**
+- RGB 800×480 framebuffer ≈ **768 KB** (DOUBLE_FULL, in PSRAM)
+- LVGL widgets / MQTT buffers
+
+Animation limit is CPU + 80 MHz Flash/PSRAM + PCLK, not PSRAM size.

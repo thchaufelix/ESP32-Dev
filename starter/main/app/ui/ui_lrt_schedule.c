@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "esp_lv_adapter.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "app_settings.h"
 #include "lrt_schedule.h"
@@ -31,6 +32,7 @@ static lv_timer_t *s_period_timer;
 static volatile bool s_fetching;
 static bool s_fetch_paused;
 static bool s_have_data;
+static bool s_rebuild_pending;
 
 /** Cached last good schedule (PSRAM) so platform cycle can rebuild without refetch. */
 static lrt_schedule_t *s_cached;
@@ -45,6 +47,10 @@ static int s_keep_plat_id;
 static char s_hl_route[LRT_ROUTE_MAX];
 /** Station id last applied — clear highlight when it changes. */
 static int s_bound_station_id;
+static uint32_t s_fetch_gen;
+static bool s_refetch_pending;
+static TaskHandle_t s_fetch_task;
+static QueueHandle_t s_fetch_q;
 
 static void clear_route_highlight(void)
 {
@@ -240,13 +246,27 @@ static void add_car_icons(lv_obj_t *parent, int n)
 
 static void rebuild_current_platform(void);
 
+static void rebuild_platform_async_cb(void *arg)
+{
+    (void)arg;
+    s_rebuild_pending = false;
+    if (s_list == NULL) {
+        return;
+    }
+    rebuild_current_platform();
+}
+
 static void row_tap_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
         return;
     }
-    const char *route = (const char *)lv_event_get_user_data(e);
-    if (route == NULL || route[0] == '\0') {
+    size_t idx = (size_t)(uintptr_t)lv_event_get_user_data(e);
+    if (s_cached == NULL || idx >= s_cached->count) {
+        return;
+    }
+    const char *route = s_cached->entries[idx].route_no;
+    if (route[0] == '\0') {
         return;
     }
     if (route_is_highlighted(route)) {
@@ -256,11 +276,16 @@ static void row_tap_cb(lv_event_t *e)
         snprintf(s_hl_route, sizeof(s_hl_route), "%s", route);
         ESP_LOGI(TAG, "route highlight -> %s", s_hl_route);
     }
-    rebuild_current_platform();
+    if (!s_rebuild_pending) {
+        s_rebuild_pending = true;
+        if (lv_async_call(rebuild_platform_async_cb, NULL) != LV_RESULT_OK) {
+            s_rebuild_pending = false;
+        }
+    }
 }
 
 /** Row: route/dest LEFT + car icons; minutes RIGHT (green). */
-static void add_row(lv_obj_t *list, const lrt_entry_t *e)
+static void add_row(lv_obj_t *list, size_t entry_idx, const lrt_entry_t *e)
 {
     /* Chinese dest (GenWan); English ETA (Montserrat); larger route no. */
     const char *dest = (e->dest_ch[0] != '\0') ? e->dest_ch : e->dest_en;
@@ -283,8 +308,7 @@ static void add_row(lv_obj_t *list, const lrt_entry_t *e)
     lv_obj_set_style_margin_bottom(row, 6, 0);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-    /* Pointer into s_cached entry; valid until next schedule replace. */
-    lv_obj_add_event_cb(row, row_tap_cb, LV_EVENT_CLICKED, (void *)e->route_no);
+    lv_obj_add_event_cb(row, row_tap_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)entry_idx);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
@@ -348,7 +372,7 @@ static void rebuild_current_platform(void)
             eid = 1;
         }
         if (eid == pid) {
-            add_row(s_list, e);
+            add_row(s_list, i, e);
         }
     }
 }
@@ -499,8 +523,12 @@ static void apply_schedule(const lrt_schedule_t *sched)
 
 typedef struct {
     esp_err_t err;
+    int station_id;
+    uint32_t gen;
     lrt_schedule_t sched;
 } fetch_result_t;
+
+static void start_fetch(const char *pending_status);
 
 static void fetch_done_ui(void *param)
 {
@@ -509,6 +537,18 @@ static void fetch_done_ui(void *param)
 
     if (res == NULL) {
         set_status("Fetch error");
+        return;
+    }
+
+    if (res->gen != s_fetch_gen || res->station_id != s_bound_station_id) {
+        ESP_LOGI(TAG, "discard stale fetch (station=%d gen=%u != current %d gen=%u)",
+                 res->station_id, (unsigned)res->gen,
+                 s_bound_station_id, (unsigned)s_fetch_gen);
+        free(res);
+        if (s_refetch_pending && !s_fetch_paused && wifi_manager_is_connected()) {
+            s_refetch_pending = false;
+            start_fetch(NULL);
+        }
         return;
     }
 
@@ -522,44 +562,61 @@ static void fetch_done_ui(void *param)
         apply_schedule(&res->sched);
     }
     free(res);
+
+    if (s_refetch_pending && !s_fetch_paused && wifi_manager_is_connected()) {
+        s_refetch_pending = false;
+        start_fetch(NULL);
+    }
 }
 
-static void fetch_task(void *arg)
+static void fetch_worker_task(void *arg)
 {
     (void)arg;
-    fetch_result_t *res = heap_caps_calloc(1, sizeof(*res), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (res == NULL) {
-        res = calloc(1, sizeof(*res));
-    }
-    if (res == NULL) {
-        ESP_LOGE(TAG, "result alloc failed");
-        s_fetching = false;
-        if (esp_lv_adapter_lock(200) == ESP_OK) {
-            set_status("Out of memory");
-            esp_lv_adapter_unlock();
+    for (;;) {
+        fetch_result_t *res = NULL;
+        if (xQueueReceive(s_fetch_q, &res, portMAX_DELAY) != pdTRUE || res == NULL) {
+            continue;
         }
-        vTaskDelete(NULL);
-        return;
-    }
 
-    const app_settings_t *cfg = app_settings_get();
-    int station_id = cfg ? (int)cfg->lrt_station_id : LRT_STATION_DEFAULT;
-    if (!lrt_station_id_valid(station_id)) {
-        station_id = LRT_STATION_DEFAULT;
-    }
-    res->err = lrt_schedule_fetch(station_id, &res->sched);
-    ESP_LOGI(TAG, "fetch done station=%d err=%s count=%u",
-             station_id, esp_err_to_name(res->err), (unsigned)res->sched.count);
+        res->err = lrt_schedule_fetch(res->station_id, &res->sched);
+        ESP_LOGI(TAG, "fetch done station=%d gen=%u err=%s count=%u",
+                 res->station_id, (unsigned)res->gen,
+                 esp_err_to_name(res->err), (unsigned)res->sched.count);
 
-    if (esp_lv_adapter_lock(500) == ESP_OK) {
-        fetch_done_ui(res);
-        esp_lv_adapter_unlock();
-    } else {
-        ESP_LOGW(TAG, "LVGL lock timeout; drop result");
-        free(res);
-        s_fetching = false;
+        if (esp_lv_adapter_lock(500) == ESP_OK) {
+            fetch_done_ui(res);
+            esp_lv_adapter_unlock();
+        } else {
+            ESP_LOGW(TAG, "LVGL lock timeout; drop result");
+            free(res);
+            s_fetching = false;
+        }
     }
-    vTaskDelete(NULL);
+}
+
+static bool ensure_fetch_worker(void)
+{
+    if (s_fetch_q == NULL) {
+        s_fetch_q = xQueueCreate(1, sizeof(fetch_result_t *));
+        if (s_fetch_q == NULL) {
+            ESP_LOGE(TAG, "fetch queue create failed");
+            return false;
+        }
+    }
+    if (s_fetch_task == NULL) {
+        /* Persistent worker in PSRAM: never vTaskDelete(NULL) on static-caps task. */
+        BaseType_t ok = xTaskCreateWithCaps(fetch_worker_task, "lrt_fetch", 8192, NULL, 5,
+                                            &s_fetch_task, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (ok != pdPASS) {
+            ok = xTaskCreate(fetch_worker_task, "lrt_fetch", 6144, NULL, 5, &s_fetch_task);
+        }
+        if (ok != pdPASS) {
+            s_fetch_task = NULL;
+            ESP_LOGE(TAG, "fetch worker task create failed");
+            return false;
+        }
+    }
+    return true;
 }
 
 static void start_fetch(const char *pending_status)
@@ -571,21 +628,38 @@ static void start_fetch(const char *pending_status)
         set_status("WiFi not connected");
         return;
     }
+    if (!ensure_fetch_worker()) {
+        set_status("Task create failed");
+        return;
+    }
+
+    fetch_result_t *res = heap_caps_calloc(1, sizeof(*res), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (res == NULL) {
+        res = calloc(1, sizeof(*res));
+    }
+    if (res == NULL) {
+        ESP_LOGE(TAG, "result alloc failed");
+        set_status("Out of memory");
+        return;
+    }
+
+    const app_settings_t *cfg = app_settings_get();
+    int station_id = cfg ? (int)cfg->lrt_station_id : LRT_STATION_DEFAULT;
+    if (!lrt_station_id_valid(station_id)) {
+        station_id = LRT_STATION_DEFAULT;
+    }
+    res->station_id = station_id;
+    res->gen = s_fetch_gen;
 
     s_fetching = true;
     if (pending_status) {
         set_status(pending_status);
     }
 
-    /* Stack in PSRAM: 8KB internal stack was starving TLS (-0x008D / NO_MEM). */
-    BaseType_t ok = xTaskCreateWithCaps(fetch_task, "lrt_fetch", 8192, NULL, 5, NULL,
-                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (ok != pdPASS) {
-        ok = xTaskCreate(fetch_task, "lrt_fetch", 6144, NULL, 5, NULL);
-    }
-    if (ok != pdPASS) {
+    if (xQueueSend(s_fetch_q, &res, 0) != pdTRUE) {
+        free(res);
         s_fetching = false;
-        set_status("Task create failed");
+        set_status("Fetch busy");
     }
 }
 
@@ -648,6 +722,7 @@ void ui_lrt_schedule_apply_settings(void)
     int sid = cfg ? (int)cfg->lrt_station_id : LRT_STATION_DEFAULT;
     if (s_bound_station_id >= 0 && s_bound_station_id != sid) {
         clear_route_highlight();
+        s_fetch_gen++;
         ESP_LOGI(TAG, "station change %d -> %d; cleared route highlight",
                  s_bound_station_id, sid);
     }
@@ -673,8 +748,14 @@ void ui_lrt_schedule_apply_settings(void)
     }
     /* Immediate feedback when Save lands inside the active window. */
     if (!s_fetch_paused && in_period && wifi_manager_is_connected()) {
-        start_fetch(NULL);
+        if (s_fetching) {
+            s_refetch_pending = true;
+        } else {
+            s_refetch_pending = false;
+            start_fetch(NULL);
+        }
     } else if (!in_period) {
+        s_refetch_pending = false;
         set_status("Outside update period");
         ESP_LOGI(TAG, "skip fetch: outside period window");
     }
@@ -713,6 +794,8 @@ bool ui_lrt_schedule_is_fetch_paused(void)
 
 void ui_lrt_schedule_create(lv_obj_t *parent)
 {
+    lv_async_call_cancel(rebuild_platform_async_cb, NULL);
+    s_rebuild_pending = false;
     s_root = parent;
     s_period_timer = NULL;
     s_fetching = false;
@@ -728,6 +811,8 @@ void ui_lrt_schedule_create(lv_obj_t *parent)
     s_cached = NULL;
     clear_route_highlight();
     s_bound_station_id = (int)app_settings_get()->lrt_station_id;
+    s_fetch_gen = 0;
+    s_refetch_pending = false;
 
     lv_obj_set_style_bg_color(parent, lv_color_hex(0x0e0e18), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);

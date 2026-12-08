@@ -16,13 +16,14 @@
 
 static const char *TAG = "lrt_sched";
 
-#define LRT_HTTP_BUF_SIZE  (6 * 1024)
+#define LRT_HTTP_BUF_SIZE  (32 * 1024)
 #define LRT_URL_MAX        160
 
 typedef struct {
     char *buf;
     size_t len;
     size_t cap;
+    bool overflow;
 } http_accum_t;
 
 static esp_err_t http_event_handler(esp_http_client_event_t *evt)
@@ -36,41 +37,14 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt)
         if (acc->len + (size_t)evt->data_len + 1 > acc->cap) {
             ESP_LOGE(TAG, "response too large (%u+%d > %u)",
                      (unsigned)acc->len, evt->data_len, (unsigned)acc->cap);
-            return ESP_ERR_NO_MEM;
+            acc->overflow = true;
+            return ESP_ERR_INVALID_SIZE;
         }
         memcpy(acc->buf + acc->len, evt->data, (size_t)evt->data_len);
         acc->len += (size_t)evt->data_len;
         acc->buf[acc->len] = '\0';
     }
     return ESP_OK;
-}
-
-static void *lrt_cjson_malloc(size_t n)
-{
-    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (p == NULL) {
-        p = malloc(n);
-    }
-    return p;
-}
-
-static void lrt_cjson_free(void *p)
-{
-    free(p);
-}
-
-static void lrt_cjson_hooks_psram(void)
-{
-    cJSON_Hooks hooks = {
-        .malloc_fn = lrt_cjson_malloc,
-        .free_fn = lrt_cjson_free,
-    };
-    cJSON_InitHooks(&hooks);
-}
-
-static void lrt_cjson_hooks_default(void)
-{
-    cJSON_InitHooks(NULL);
 }
 
 static void copy_json_str(char *dst, size_t dst_len, cJSON *obj, const char *key)
@@ -88,11 +62,9 @@ static void copy_json_str(char *dst, size_t dst_len, cJSON *obj, const char *key
 
 static esp_err_t parse_schedule_json(const char *json, lrt_schedule_t *out)
 {
-    /* Match weather path: keep the (large) schedule JSON tree off internal DRAM. */
-    lrt_cjson_hooks_psram();
+    /* Global PSRAM cJSON hooks are configured once at boot in main.c. */
     cJSON *root = cJSON_Parse(json);
     if (root == NULL) {
-        lrt_cjson_hooks_default();
         ESP_LOGE(TAG, "JSON parse failed");
         return ESP_FAIL;
     }
@@ -104,7 +76,6 @@ static esp_err_t parse_schedule_json(const char *json, lrt_schedule_t *out)
     cJSON *platforms = cJSON_GetObjectItemCaseSensitive(root, "platform_list");
     if (!cJSON_IsArray(platforms)) {
         cJSON_Delete(root);
-        lrt_cjson_hooks_default();
         ESP_LOGE(TAG, "missing platform_list");
         return ESP_FAIL;
     }
@@ -148,7 +119,6 @@ static esp_err_t parse_schedule_json(const char *json, lrt_schedule_t *out)
     }
 
     cJSON_Delete(root);
-    lrt_cjson_hooks_default();
     ESP_LOGI(TAG, "parsed %u entries status=%d time=%s",
              (unsigned)out->count, out->api_status, out->system_time);
     return ESP_OK;
@@ -195,6 +165,7 @@ esp_err_t lrt_schedule_fetch(int station_id, lrt_schedule_t *out)
             .buf = buf,
             .len = 0,
             .cap = LRT_HTTP_BUF_SIZE,
+            .overflow = false,
         };
         buf[0] = '\0';
 
@@ -267,6 +238,13 @@ esp_err_t lrt_schedule_fetch(int station_id, lrt_schedule_t *out)
         ESP_LOGW(TAG, "HTTP attempt %d/%d failed err=%s status=%d len=%u",
                  attempt, LRT_HTTP_MAX_ATTEMPTS, esp_err_to_name(err),
                  status_code, (unsigned)body_len);
+
+        if (acc.overflow) {
+            ESP_LOGE(TAG, "abort retries: response exceeded %u B buffer",
+                     (unsigned)LRT_HTTP_BUF_SIZE);
+            err = ESP_ERR_INVALID_SIZE;
+            break;
+        }
 
         bool retry = (err == ESP_ERR_HTTP_CONNECT || err == ESP_ERR_HTTP_CONNECTING ||
                       err == ESP_ERR_TIMEOUT || err == ESP_ERR_HTTP_EAGAIN ||

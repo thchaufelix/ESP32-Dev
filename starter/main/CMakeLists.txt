@@ -21,8 +21,8 @@ idf_component_register(
     SRCS
         "main.c"
         "app/wifi/wifi_manager.c"
+        "app/wifi/csi_wake.c"
         "app/https_guard.c"
-        "app/ui/ui_clock.c"
         "app/ui/ui_topbar.c"
         "app/ui/ui_wifi_settings.c"
         "app/ui/ui_settings.c"
@@ -36,6 +36,7 @@ idf_component_register(
         "app/ui/ui_weather.c"
         "app/ui/ui_app.c"
         "app/ui/ui_idle.c"
+        "app/ui/ui_ha_controls.c"
         "assets/weather_icons/wx_icon_map.c"
         "assets/weather_icons/wx_icon_sunny.c"
         "assets/weather_icons/wx_icon_partly_cloudy.c"
@@ -57,12 +58,10 @@ idf_component_register(
         "assets/weather_icons/wx_icon_generic.c"
         "assets/lrt/icon_train_car.c"
         "assets/lrt/icon_train_station.c"
-        "assets/ui/icon_temp_c.c"
         "assets/ui/icon_rain_drop.c"
-        "assets/ui/icon_sun_up.c"
-        "assets/ui/icon_sun_down.c"
         "assets/ui/icon_settings.c"
         "assets/ui/icon_speed.c"
+        "assets/chars/char_states.c"
         "assets/fonts/font_genwan_tc_20.c"
         "assets/fonts/fonts.c"
         "../components/waveshare_rgb_lcd_port.c"
@@ -78,13 +77,25 @@ idf_component_register(
         "assets/weather_icons"
         "assets/lrt"
         "assets/ui"
+        "assets/chars"
         "assets/fonts"
         "../components"
+    EMBED_FILES
+        "assets/chars/fubuki_wx_day_200x200.gif"
+        "assets/chars/fubuki_wx_night_200x200.gif"
+        "assets/chars/fubuki_wx_rain_200x200.gif"
+        "assets/chars/fubuki_wx_cloud_200x200.gif"
+        "assets/chars/fubuki_wx_unk_200x200.gif"
+        "assets/chars/gura_dehum_200x200.gif"
+        "assets/chars/gura_relax_200x200.gif"
+        "assets/chars/gura_rest_200x200.gif"
     REQUIRES
         nvs_flash
         esp_wifi
         esp_event
         esp_netif
+        esp_timer
+        lwip
         esp_lcd
         esp_driver_gpio
         esp_driver_i2c

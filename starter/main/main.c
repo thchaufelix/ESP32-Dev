@@ -1,6 +1,8 @@
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 
+#include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_lv_adapter.h"
@@ -24,6 +26,29 @@ static lv_display_t *s_disp;
 static const esp_lv_adapter_rotation_t s_rotation = ESP_LV_ADAPTER_ROTATE_0;
 static const esp_lv_adapter_tear_avoid_mode_t s_tear_mode =
     ESP_LV_ADAPTER_TEAR_AVOID_MODE_DOUBLE_FULL;
+
+static void *cjson_psram_malloc(size_t n)
+{
+    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (p == NULL) {
+        p = malloc(n);
+    }
+    return p;
+}
+
+static void cjson_psram_free(void *p)
+{
+    free(p);
+}
+
+static void init_cjson_psram_hooks(void)
+{
+    cJSON_Hooks hooks = {
+        .malloc_fn = cjson_psram_malloc,
+        .free_fn = cjson_psram_free,
+    };
+    cJSON_InitHooks(&hooks);
+}
 
 static void log_heap(const char *where)
 {
@@ -82,7 +107,7 @@ static void display_init(void)
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "ESP32-S3 Touch LCD 7 - WiFi OOM fix");
+    ESP_LOGI(TAG, "ESP32-S3 Touch LCD 7 Dashboard");
 
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -90,6 +115,10 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+    /* Configure cJSON to prefer PSRAM once at boot so concurrent tasks
+     * (MQTT weather + LRT HTTPS) never race on global cJSON_InitHooks(). */
+    init_cjson_psram_hooks();
 
     log_heap("boot");
 
