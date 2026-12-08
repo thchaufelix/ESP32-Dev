@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "app_settings.h"
+#include "csi_wake.h"
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
@@ -233,10 +234,16 @@ static bool try_rgb_wake(bool fetch_now, bool wait_release)
 
 static void poll_until_awake(void)
 {
+    if (s_dimmed && s_rgb_off) {
+        csi_wake_enter_idle();
+    }
+
     while (s_dimmed) {
         bool touched = s_rgb_off && touch_pressed();
-        if (touched || s_wake_req) {
-            bool fetch_now = touched || s_wake_fetch_now;
+        bool csi_woke = (!touched && s_rgb_off) && csi_wake_poll();
+        if (touched || csi_woke || s_wake_req) {
+            csi_wake_stop();
+            bool fetch_now = touched || csi_woke || s_wake_fetch_now;
             if (!try_rgb_wake(fetch_now, touched)) {
                 vTaskDelay(pdMS_TO_TICKS(200));
             }
@@ -252,11 +259,14 @@ static void poll_until_awake(void)
             continue;
         }
         if (extra == IDLE_CMD_WAKE || s_wake_req) {
+            csi_wake_stop();
             if (!try_rgb_wake(s_wake_fetch_now, false)) {
                 vTaskDelay(pdMS_TO_TICKS(200));
             }
         }
     }
+
+    csi_wake_stop();
 }
 
 static void idle_worker(void *arg)
