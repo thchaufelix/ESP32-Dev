@@ -5,7 +5,6 @@
 #include <math.h>
 #include <string.h>
 
-#include "app_settings.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -20,21 +19,19 @@
 
 static const char *TAG = "csi_wake";
 
-#define CSI_DORMANT_MS      25000LL
-#define CSI_ARM_IDLE_MS     30000LL
-#define CSI_CAL_MIN_MS      5000LL
-#define CSI_PING_PERIOD_MS  50LL
-#define CSI_LOG_PERIOD_MS   3000LL
-#define CSI_HW_RETRY_MS     1000LL
+#define CSI_LOG_PERIOD_MS    3000LL
+#define CSI_HW_RETRY_MS      1000LL
+#define CSI_FPS_PERIOD_MS    1000LL
 
-#define CSI_RAW_BYTES       128
-#define CSI_SUBCARRIERS     64
-#define CSI_RING_LEN        16
+#define CSI_RAW_BYTES        128
+#define CSI_SUBCARRIERS      64
+#define CSI_RING_LEN         16
 
 #define CSI_CAL_BASE_FRAMES  15
 #define CSI_CAL_SCORE_FRAMES 15
 
 #define CSI_HIT_WINDOW       6
+#define CSI_EFF_STD_FLOOR    0.012f
 
 typedef enum {
     CSI_STATE_OFF = 0,
@@ -59,42 +56,95 @@ typedef struct {
     bool valid_mask[CSI_SUBCARRIERS];
 } csi_ctx_t;
 
+typedef struct {
+    uint16_t min_ratio_x10;
+    uint16_t min_delta_x1000;
+    uint8_t req_hits;
+} csi_level_param_t;
+
+static const csi_level_param_t s_level_params[CSI_WAKE_MAX] = {
+    /*  1: ultra close / strict */ { 140, 180, 4 },
+    /*  2: very close           */ { 110, 140, 4 },
+    /*  3: close (old Low)      */ {  85, 105, 4 },
+    /*  4: close-med            */ {  68,  80, 3 },
+    /*  5: default (old Med)    */ {  55,  60, 3 },
+    /*  6: med-sensitive        */ {  45,  48, 3 },
+    /*  7: sensitive (old High) */ {  38,  38, 3 },
+    /*  8: higher sensitivity   */ {  31,  30, 3 },
+    /*  9: very sensitive       */ {  25,  23, 2 },
+    /* 10: max sensitivity      */ {  20,  18, 2 },
+};
+
 static portMUX_TYPE s_csi_mux = portMUX_INITIALIZER_UNLOCKED;
 static csi_ctx_t *s_ctx;
 static volatile bool s_rx_enabled;
 static uint8_t s_ap_bssid[6];
 
 static csi_state_t s_state = CSI_STATE_OFF;
-static uint8_t s_level = CSI_WAKE_MED;
+static app_csi_cfg_t s_cfg = {
+    .level = CSI_WAKE_DEFAULT,
+    .min_ratio_x10 = 55,
+    .min_delta_x1000 = 60,
+    .req_hits = 3,
+    .wave_bias_pct = 40,
+    .arm_delay_sec = 30,
+    .ping_period_ms = 50,
+};
+static bool s_monitor_mode;
 static bool s_hw_on;
 static int s_ping_sock = -1;
 static uint32_t s_gw_addr;
 static uint16_t s_ping_seq;
 
 static int64_t s_idle_enter_ms;
+static int64_t s_dormant_ms;
+static int64_t s_arm_idle_ms;
+static int64_t s_cal_min_ms;
 static int64_t s_cal_start_ms;
 static int64_t s_last_ping_ms;
 static int64_t s_last_hw_retry_ms;
 static int64_t s_last_log_ms;
+static int64_t s_last_fps_ms;
 
+static uint16_t s_cal_base_req = CSI_CAL_BASE_FRAMES;
+static uint16_t s_cal_score_req = CSI_CAL_SCORE_FRAMES;
 static uint16_t s_cal_base_cnt;
 static uint32_t s_cal_score_cnt;
 static double s_welford_mean;
 static double s_welford_m2;
 static float s_noise_mean;
-static float s_noise_std;
+static float s_noise_std = CSI_EFF_STD_FLOOR;
 static bool s_has_prev;
 
 static uint8_t s_hit_mask;
+static bool s_last_is_hit;
+static uint8_t s_last_hits;
 static uint32_t s_frames_in_window;
+static uint32_t s_fps_frames;
+static float s_live_fps;
 static float s_peak_in_window;
+static float s_monitor_peak;
 static float s_last_score;
 static float s_last_ratio;
-static int8_t s_last_rssi;
+static int8_t s_last_rssi = -127;
 
 static int64_t now_ms(void)
 {
     return esp_timer_get_time() / 1000LL;
+}
+
+void csi_wake_apply_preset(uint8_t level, app_csi_cfg_t *cfg)
+{
+    if (cfg == NULL || level < CSI_WAKE_MIN) {
+        return;
+    }
+    if (level > CSI_WAKE_MAX) {
+        level = CSI_WAKE_MAX;
+    }
+    const csi_level_param_t *p = &s_level_params[level - 1U];
+    cfg->min_ratio_x10 = p->min_ratio_x10;
+    cfg->min_delta_x1000 = p->min_delta_x1000;
+    cfg->req_hits = p->req_hits;
 }
 
 static bool ensure_ctx_alloc(void)
@@ -131,11 +181,16 @@ static void reset_dsp_state(void)
     s_welford_mean = 0.0;
     s_welford_m2 = 0.0;
     s_noise_mean = 0.0f;
-    s_noise_std = 0.012f;
+    s_noise_std = CSI_EFF_STD_FLOOR;
     s_has_prev = false;
     s_hit_mask = 0;
+    s_last_is_hit = false;
+    s_last_hits = 0;
     s_frames_in_window = 0;
+    s_fps_frames = 0;
+    s_live_fps = 0.0f;
     s_peak_in_window = 0.0f;
+    s_monitor_peak = 0.0f;
     s_last_score = 0.0f;
     s_last_ratio = 0.0f;
     s_last_rssi = -127;
@@ -293,10 +348,12 @@ static bool start_csi_hw(void)
     s_cal_start_ms = now_ms();
     s_last_ping_ms = 0;
     s_last_log_ms = s_cal_start_ms;
-    ESP_LOGI(TAG, "CSI HW started (level=%s, bssid=%02x:%02x:%02x:%02x:%02x:%02x, ping=%s)",
-             csi_wake_level_label(s_level),
-             ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5],
-             s_ping_sock >= 0 ? "20Hz" : "off");
+    s_last_fps_ms = s_cal_start_ms;
+    ESP_LOGI(TAG, "CSI HW started (%s, level=%s, ping=%ums, bssid=%02x:%02x:%02x:%02x:%02x:%02x)",
+             s_monitor_mode ? "monitor" : "idle",
+             csi_wake_level_label(s_cfg.level),
+             (unsigned)s_cfg.ping_period_ms,
+             ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5]);
     return true;
 }
 
@@ -305,7 +362,10 @@ static void probe_gateway(int64_t now)
     if (s_ping_sock < 0 || s_gw_addr == 0) {
         return;
     }
-    if ((now - s_last_ping_ms) < CSI_PING_PERIOD_MS) {
+    int64_t period_ms = (s_cfg.ping_period_ms >= 50U && s_cfg.ping_period_ms <= 200U)
+                            ? (int64_t)s_cfg.ping_period_ms
+                            : 50LL;
+    if ((now - s_last_ping_ms) < period_ms) {
         return;
     }
     s_last_ping_ms = now;
@@ -418,33 +478,41 @@ static float rms_diff(const float *a, const float *b, const bool *mask)
     return sqrtf((float)(sq / (double)cnt));
 }
 
-static bool check_hit_threshold(float score, float ratio, uint8_t *req_hits_out)
+static void active_thresholds(float *min_ratio_out, float *min_delta_out, uint8_t *req_hits_out)
 {
-    uint8_t req_hits = 3;
-    float min_ratio = 5.5f;
-    float min_delta = 0.060f;
-
-    switch (s_level) {
-    case CSI_WAKE_LOW:
-        min_ratio = 8.0f;
-        min_delta = 0.095f;
-        req_hits = 4;
-        break;
-    case CSI_WAKE_HIGH:
-        min_ratio = 3.8f;
-        min_delta = 0.038f;
-        req_hits = 3;
-        break;
-    case CSI_WAKE_MED:
-    default:
-        min_ratio = 5.5f;
-        min_delta = 0.060f;
-        req_hits = 3;
-        break;
+    uint16_t rx10 = s_cfg.min_ratio_x10;
+    if (rx10 < 15U) {
+        rx10 = 15U;
+    } else if (rx10 > 200U) {
+        rx10 = 200U;
+    }
+    uint16_t dx1000 = s_cfg.min_delta_x1000;
+    if (dx1000 < 10U) {
+        dx1000 = 10U;
+    } else if (dx1000 > 300U) {
+        dx1000 = 300U;
+    }
+    uint8_t req = s_cfg.req_hits;
+    if (req < 1U) {
+        req = 1U;
+    } else if (req > CSI_HIT_WINDOW) {
+        req = CSI_HIT_WINDOW;
     }
 
-    *req_hits_out = req_hits;
-    return (ratio >= min_ratio) && (score >= s_noise_mean + min_delta);
+    *min_ratio_out = (float)rx10 / 10.0f;
+    *min_delta_out = (float)dx1000 / 1000.0f;
+    *req_hits_out = req;
+}
+
+static float compute_eff_thr(void)
+{
+    float min_ratio = 5.5f;
+    float min_delta = 0.060f;
+    uint8_t req_hits = 3;
+    active_thresholds(&min_ratio, &min_delta, &req_hits);
+    (void)req_hits;
+    float eff_std = fmaxf(s_noise_std, CSI_EFF_STD_FLOOR);
+    return s_noise_mean + fmaxf(min_delta, min_ratio * eff_std);
 }
 
 static uint8_t count_bits_u8(uint8_t v)
@@ -468,8 +536,9 @@ static bool process_frame(const csi_frame_t *frame, int64_t now)
 
     s_last_rssi = frame->rssi;
     s_frames_in_window++;
+    s_fps_frames++;
 
-    if (s_state == CSI_STATE_CALIBRATING && s_cal_base_cnt < CSI_CAL_BASE_FRAMES) {
+    if (s_state == CSI_STATE_CALIBRATING && s_cal_base_cnt < s_cal_base_req) {
         s_cal_base_cnt++;
         float inv_n = 1.0f / (float)s_cal_base_cnt;
         for (int k = 0; k < CSI_SUBCARRIERS; k++) {
@@ -489,7 +558,9 @@ static bool process_frame(const csi_frame_t *frame, int64_t now)
 
     float d_base = rms_diff(s_ctx->amp, s_ctx->baseline, s_ctx->valid_mask);
     float d_prev = s_has_prev ? rms_diff(s_ctx->amp, s_ctx->prev, s_ctx->valid_mask) : d_base;
-    float score = 0.6f * d_base + 0.4f * d_prev;
+    uint8_t bias_pct = (s_cfg.wave_bias_pct <= 100U) ? s_cfg.wave_bias_pct : 100U;
+    float bias = (float)bias_pct / 100.0f;
+    float score = (1.0f - bias) * d_base + bias * d_prev;
 
     for (int k = 0; k < CSI_SUBCARRIERS; k++) {
         if (s_ctx->valid_mask[k]) {
@@ -515,37 +586,57 @@ static bool process_frame(const csi_frame_t *frame, int64_t now)
             s_noise_std = sqrtf((float)(var > 0.0 ? var : 0.0));
         }
 
-        if ((now - s_idle_enter_ms) >= CSI_ARM_IDLE_MS &&
-            (now - s_cal_start_ms) >= CSI_CAL_MIN_MS &&
-            s_cal_score_cnt >= CSI_CAL_SCORE_FRAMES) {
+        if ((now - s_idle_enter_ms) >= s_arm_idle_ms &&
+            (now - s_cal_start_ms) >= s_cal_min_ms &&
+            s_cal_score_cnt >= s_cal_score_req) {
             s_state = CSI_STATE_ARMED;
             s_hit_mask = 0;
+            s_last_is_hit = false;
+            s_last_hits = 0;
             s_last_log_ms = now;
             s_frames_in_window = 0;
             s_peak_in_window = 0.0f;
-            ESP_LOGI(TAG, "CSI armed (base=%.4f std=%.4f cal_frames=%u level=%s)",
+            float min_ratio = 5.5f;
+            float min_delta = 0.060f;
+            uint8_t req_hits = 3;
+            active_thresholds(&min_ratio, &min_delta, &req_hits);
+            ESP_LOGI(TAG,
+                     "CSI armed (base=%.4f std=%.4f cal_frames=%u level=%s thr_ratio=%.1f thr_delta=%.3f req=%u/%d bias=%u%%)",
                      s_noise_mean, s_noise_std,
                      (unsigned)(s_cal_base_cnt + s_cal_score_cnt),
-                     csi_wake_level_label(s_level));
+                     csi_wake_level_label(s_cfg.level),
+                     min_ratio, min_delta, (unsigned)req_hits, CSI_HIT_WINDOW,
+                     (unsigned)bias_pct);
         }
         return false;
     }
 
-    float eff_std = fmaxf(s_noise_std, 0.012f);
+    if (score > s_monitor_peak) {
+        s_monitor_peak = score;
+    }
+
+    float eff_std = fmaxf(s_noise_std, CSI_EFF_STD_FLOOR);
     float ratio = (score - s_noise_mean) / eff_std;
     s_last_ratio = ratio;
 
+    float min_ratio = 5.5f;
+    float min_delta = 0.060f;
     uint8_t req_hits = 3;
-    bool is_hit = check_hit_threshold(score, ratio, &req_hits);
+    active_thresholds(&min_ratio, &min_delta, &req_hits);
+    bool is_hit = (ratio >= min_ratio) && (score >= s_noise_mean + min_delta);
+    s_last_is_hit = is_hit;
 
     uint8_t window_mask = (uint8_t)((1U << CSI_HIT_WINDOW) - 1U);
     s_hit_mask = (uint8_t)(((s_hit_mask << 1U) | (is_hit ? 1U : 0U)) & window_mask);
     uint8_t hits = count_bits_u8(s_hit_mask);
+    s_last_hits = hits;
 
     if (hits >= req_hits) {
-        ESP_LOGI(TAG, "CSI wake triggered! hits=%u/%d score=%.4f ratio=%.2f base=%.4f std=%.4f rssi=%d",
-                 (unsigned)hits, CSI_HIT_WINDOW, score, ratio,
-                 s_noise_mean, s_noise_std, (int)s_last_rssi);
+        if (!s_monitor_mode) {
+            ESP_LOGI(TAG, "CSI wake triggered! hits=%u/%d score=%.4f ratio=%.2f base=%.4f std=%.4f rssi=%d",
+                     (unsigned)hits, CSI_HIT_WINDOW, score, ratio,
+                     s_noise_mean, s_noise_std, (int)s_last_rssi);
+        }
         return true;
     }
 
@@ -564,26 +655,38 @@ static bool process_frame(const csi_frame_t *frame, int64_t now)
 void csi_wake_enter_idle(void)
 {
     stop_csi_hw();
-    s_level = app_settings_get()->csi_wake_level;
+    s_monitor_mode = false;
+    s_cfg = app_settings_get()->csi;
     s_idle_enter_ms = now_ms();
     s_last_hw_retry_ms = 0;
 
-    if (s_level == CSI_WAKE_OFF) {
+    int64_t arm_ms = (int64_t)s_cfg.arm_delay_sec * 1000LL;
+    if (arm_ms < 5000LL) {
+        arm_ms = 5000LL;
+    }
+    int64_t cal_ms = (arm_ms >= 10000LL) ? 5000LL : (arm_ms / 2LL);
+    s_arm_idle_ms = arm_ms;
+    s_dormant_ms = arm_ms - cal_ms;
+    s_cal_min_ms = cal_ms;
+    s_cal_base_req = CSI_CAL_BASE_FRAMES;
+    s_cal_score_req = CSI_CAL_SCORE_FRAMES;
+
+    if (s_cfg.level == CSI_WAKE_OFF) {
         s_state = CSI_STATE_OFF;
         ESP_LOGI(TAG, "CSI wake off in settings");
     } else {
         s_state = CSI_STATE_DORMANT;
         ESP_LOGI(TAG, "CSI idle dormant (%ds -> cal %ds -> arm at %ds, level=%s)",
-                 (int)(CSI_DORMANT_MS / 1000),
-                 (int)((CSI_ARM_IDLE_MS - CSI_DORMANT_MS) / 1000),
-                 (int)(CSI_ARM_IDLE_MS / 1000),
-                 csi_wake_level_label(s_level));
+                 (int)(s_dormant_ms / 1000),
+                 (int)(s_cal_min_ms / 1000),
+                 (int)(s_arm_idle_ms / 1000),
+                 csi_wake_level_label(s_cfg.level));
     }
 }
 
 bool csi_wake_poll(void)
 {
-    if (s_state == CSI_STATE_OFF) {
+    if (s_state == CSI_STATE_OFF || s_monitor_mode) {
         return false;
     }
 
@@ -591,7 +694,7 @@ bool csi_wake_poll(void)
     int64_t elapsed = now - s_idle_enter_ms;
 
     if (s_state == CSI_STATE_DORMANT) {
-        if (elapsed < CSI_DORMANT_MS) {
+        if (elapsed < s_dormant_ms) {
             return false;
         }
         s_state = CSI_STATE_CALIBRATING;
@@ -648,22 +751,148 @@ void csi_wake_stop(void)
     bool was_active = (s_state != CSI_STATE_OFF || s_hw_on || s_ping_sock >= 0);
     stop_csi_hw();
     s_state = CSI_STATE_OFF;
+    s_monitor_mode = false;
     if (was_active) {
         ESP_LOGI(TAG, "CSI wake stopped");
     }
 }
 
+void csi_wake_monitor_start(const app_csi_cfg_t *cfg)
+{
+    stop_csi_hw();
+    s_monitor_mode = true;
+    s_cfg = (cfg != NULL) ? *cfg : app_settings_get()->csi;
+    s_idle_enter_ms = now_ms();
+    s_dormant_ms = 0;
+    s_arm_idle_ms = 0;
+    s_cal_min_ms = 2500LL;
+    s_cal_base_req = 10;
+    s_cal_score_req = 10;
+    s_last_hw_retry_ms = s_idle_enter_ms;
+    s_state = CSI_STATE_CALIBRATING;
+    reset_dsp_state();
+    (void)start_csi_hw();
+}
+
+void csi_wake_monitor_update_cfg(const app_csi_cfg_t *cfg)
+{
+    if (cfg == NULL) {
+        return;
+    }
+    s_cfg = *cfg;
+}
+
+void csi_wake_monitor_recal(void)
+{
+    if (!s_monitor_mode) {
+        return;
+    }
+    reset_dsp_state();
+    s_state = CSI_STATE_CALIBRATING;
+    s_cal_start_ms = now_ms();
+    s_last_fps_ms = s_cal_start_ms;
+    if (!s_hw_on) {
+        s_last_hw_retry_ms = s_cal_start_ms;
+        (void)start_csi_hw();
+    }
+}
+
+void csi_wake_monitor_reset_peak(void)
+{
+    s_monitor_peak = 0.0f;
+}
+
+void csi_wake_monitor_poll(csi_wake_snapshot_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->rssi = -127;
+
+    if (!s_monitor_mode) {
+        return;
+    }
+
+    int64_t now = now_ms();
+    bool wifi_ok = wifi_manager_is_connected();
+
+    if (!wifi_ok) {
+        if (s_hw_on) {
+            stop_csi_hw();
+            s_state = CSI_STATE_CALIBRATING;
+        }
+    } else if (!s_hw_on) {
+        if ((now - s_last_hw_retry_ms) >= CSI_HW_RETRY_MS) {
+            s_last_hw_retry_ms = now;
+            if (start_csi_hw()) {
+                s_state = CSI_STATE_CALIBRATING;
+            }
+        }
+    } else {
+        probe_gateway(now);
+
+        csi_frame_t frame;
+        while (pop_frame(&frame)) {
+            if (process_frame(&frame, now)) {
+                out->triggered = true;
+            }
+        }
+
+        if ((now - s_last_fps_ms) >= CSI_FPS_PERIOD_MS) {
+            float dt = (float)(now - s_last_fps_ms) / 1000.0f;
+            s_live_fps = (dt > 0.05f) ? ((float)s_fps_frames / dt) : 0.0f;
+            s_fps_frames = 0;
+            s_last_fps_ms = now;
+        }
+    }
+
+    float min_ratio = 5.5f;
+    float min_delta = 0.060f;
+    uint8_t req_hits = 3;
+    active_thresholds(&min_ratio, &min_delta, &req_hits);
+    (void)min_ratio;
+    (void)min_delta;
+
+    out->hw_on = s_hw_on;
+    out->wifi_ok = wifi_ok;
+    out->calibrated = (s_state == CSI_STATE_ARMED);
+    out->is_hit = s_last_is_hit;
+    out->score = s_last_score;
+    out->peak_score = s_monitor_peak;
+    out->base_mean = s_noise_mean;
+    out->base_std = s_noise_std;
+    out->eff_thr = compute_eff_thr();
+    out->ratio = s_last_ratio;
+    out->fps = s_live_fps;
+    out->rssi = s_last_rssi;
+    out->hits = s_last_hits;
+    out->req_hits = req_hits;
+    out->cal_frames = (uint16_t)(s_cal_base_cnt + s_cal_score_cnt);
+}
+
+void csi_wake_monitor_stop(void)
+{
+    csi_wake_stop();
+}
+
 const char *csi_wake_level_label(uint8_t level)
 {
-    switch (level) {
-    case CSI_WAKE_OFF:
-        return "Off";
-    case CSI_WAKE_LOW:
-        return "Low";
-    case CSI_WAKE_HIGH:
-        return "High";
-    case CSI_WAKE_MED:
-    default:
-        return "Med";
+    static const char *const k_labels[CSI_WAKE_MAX + 1] = {
+        "Off",
+        "1 / 10",
+        "2 / 10",
+        "3 / 10",
+        "4 / 10",
+        "5 / 10",
+        "6 / 10",
+        "7 / 10",
+        "8 / 10",
+        "9 / 10",
+        "10 / 10",
+    };
+    if (level > CSI_WAKE_MAX) {
+        level = CSI_WAKE_MAX;
     }
+    return k_labels[level];
 }

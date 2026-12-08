@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "fonts.h"
 #include "lrt_stations.h"
+#include "ui_csi_tune.h"
 #include "ui_lrt_station_picker.h"
 
 static const char *TAG = "ui_settings";
@@ -270,6 +271,26 @@ void ui_settings_refresh_station_label(void)
     refresh_station_label();
 }
 
+void ui_settings_refresh_csi_ui(void)
+{
+    if (!s_built) {
+        return;
+    }
+    s_csi_wake = (int)app_settings_get()->csi.level;
+    for (int i = 0; i < s_spinner_count; i++) {
+        refresh_spinner(&s_spinners[i]);
+    }
+}
+
+static void csi_tune_btn_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+        return;
+    }
+    hide_keyboard();
+    ui_csi_tune_show();
+}
+
 static void station_pick_btn_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
@@ -304,7 +325,12 @@ static void save_btn_cb(lv_event_t *e)
     out.lrt.period_end_h = (uint8_t)s_lrt_pe;
     out.mqtt_port = (uint16_t)s_mqtt_port;
     out.display_idle_min = (uint16_t)s_idle_min;
-    out.csi_wake_level = (uint8_t)s_csi_wake;
+    if ((uint8_t)s_csi_wake != out.csi.level) {
+        out.csi.level = (uint8_t)s_csi_wake;
+        if (out.csi.level > 0) {
+            csi_wake_apply_preset(out.csi.level, &out.csi);
+        }
+    }
     out.char_debug = s_char_debug;
     const char *host = s_mqtt_host_ta ? lv_textarea_get_text(s_mqtt_host_ta) : "";
     snprintf(out.mqtt_host, sizeof(out.mqtt_host), "%s", host ? host : "");
@@ -334,7 +360,7 @@ static void load_draft_from_settings(void)
     s_lrt_pe = (int)cur->lrt.period_end_h;
     s_mqtt_port = (int)(cur->mqtt_port ? cur->mqtt_port : 1883);
     s_idle_min = (int)cur->display_idle_min;
-    s_csi_wake = (int)cur->csi_wake_level;
+    s_csi_wake = (int)cur->csi.level;
     s_char_debug = cur->char_debug;
     if (s_mqtt_host_ta) {
         lv_textarea_set_text(s_mqtt_host_ta, cur->mqtt_host);
@@ -473,7 +499,31 @@ static void build_page(void)
 
     add_spinner_row(body, "Idle dim", &s_idle_min, 0, 180, "min");
     add_spinner_row_fmt(body, "Wave wake (CSI)", &s_csi_wake,
-                        CSI_WAKE_OFF, CSI_WAKE_HIGH, "", csi_wake_fmt);
+                        CSI_WAKE_OFF, CSI_WAKE_MAX, "", csi_wake_fmt);
+
+    lv_obj_t *csi_tune_row = lv_obj_create(body);
+    lv_obj_set_width(csi_tune_row, LV_PCT(100));
+    lv_obj_set_height(csi_tune_row, 44);
+    lv_obj_set_style_bg_opa(csi_tune_row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(csi_tune_row, 0, 0);
+    lv_obj_set_style_pad_all(csi_tune_row, 0, 0);
+    lv_obj_set_style_pad_hor(csi_tune_row, 4, 0);
+    lv_obj_set_flex_flow(csi_tune_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(csi_tune_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(csi_tune_row, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *csi_tune_lbl = lv_label_create(csi_tune_row);
+    lv_label_set_text(csi_tune_lbl, "CSI visual tune");
+    lv_obj_set_style_text_font(csi_tune_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(csi_tune_lbl, lv_color_hex(0xd1d5db), 0);
+
+    lv_obj_t *csi_tune_btn = lv_button_create(csi_tune_row);
+    lv_obj_set_size(csi_tune_btn, 140, 38);
+    lv_obj_add_event_cb(csi_tune_btn, csi_tune_btn_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *csi_tune_btn_lbl = lv_label_create(csi_tune_btn);
+    lv_label_set_text(csi_tune_btn_lbl, "Open >");
+    lv_obj_center(csi_tune_btn_lbl);
 
     lv_obj_t *dbg_row = lv_obj_create(body);
     lv_obj_set_width(dbg_row, LV_PCT(100));
@@ -510,7 +560,8 @@ static void build_page(void)
     lv_obj_t *idle_hint = lv_label_create(body);
     lv_label_set_text(idle_hint,
                       "0 = never. After N min with no touch: dim backlight, stop RGB/PCLK,"
-                      " and pause LRT until next touch or Wave wake (CSI arms 30s after idle)."
+                      " and pause LRT until next touch or Wave wake (CSI arms 30s after idle;"
+                      " 0 = Off, 1 = nearest, 10 = farthest)."
                       " WiFi and MQTT stay connected. First wake touch is ignored as a press.");
     lv_obj_set_width(idle_hint, LV_PCT(100));
     lv_obj_set_style_text_font(idle_hint, &lv_font_montserrat_14, 0);

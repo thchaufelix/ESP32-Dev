@@ -24,6 +24,9 @@ bool ui_settings_is_visible(void);
 /** Refresh the LRT station row label from app_settings (LVGL task). */
 void ui_settings_refresh_station_label(void);
 
+/** Refresh the Wave wake (CSI) row from app_settings (LVGL task). */
+void ui_settings_refresh_csi_ui(void);
+
 #ifdef __cplusplus
 }
 #endif
